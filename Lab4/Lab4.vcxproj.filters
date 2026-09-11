@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup>
+    <Filter Include="Core"><UniqueIdentifier>{3C4D424E-56ED-4A61-83AD-8251B39DE01A}</UniqueIdentifier></Filter>
+    <Filter Include="Assets"><UniqueIdentifier>{B686C74B-DFAA-485B-A7B2-B4D7D3576987}</UniqueIdentifier></Filter>
+    <Filter Include="Rendering"><UniqueIdentifier>{4EB58302-F16B-4701-B97D-19C84DC1F54B}</UniqueIdentifier></Filter>
+    <Filter Include="Scene"><UniqueIdentifier>{73D3A501-D72F-49BA-AC7C-A1971EFFD2CB}</UniqueIdentifier></Filter>
+    <Filter Include="Shaders"><UniqueIdentifier>{599E928C-3D8A-4C72-91EE-8D07A941B4B7}</UniqueIdentifier></Filter>
+    <Filter Include="Models"><UniqueIdentifier>{03068CB0-3BE8-4BB7-A727-88D6ACBDA12E}</UniqueIdentifier></Filter>
+  </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="Core\main.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="Core\App.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="Core\Input.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="Core\Window.cpp"><Filter>Core</Filter></ClCompile>
+    <ClCompile Include="Assets\ImageLoader.cpp"><Filter>Assets</Filter></ClCompile>
+    <ClCompile Include="Assets\ObjLoader.cpp"><Filter>Assets</Filter></ClCompile>
+    <ClCompile Include="Rendering\RenderingSystem.cpp"><Filter>Rendering</Filter></ClCompile>
+    <ClCompile Include="Rendering\DeferredScene.cpp"><Filter>Rendering</Filter></ClCompile>
+    <ClCompile Include="Rendering\GBuffer.cpp"><Filter>Rendering</Filter></ClCompile>
+    <ClCompile Include="Rendering\ScatterScene.cpp"><Filter>Rendering</Filter></ClCompile>
+    <ClCompile Include="Scene\FrustumCuller.cpp"><Filter>Scene</Filter></ClCompile>
+    <ClCompile Include="Scene\Octree.cpp"><Filter>Scene</Filter></ClCompile>
+    <ClCompile Include="Scene\SceneObjectManager.cpp"><Filter>Scene</Filter></ClCompile>
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="Core\App.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="Core\Input.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="Core\Window.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="Core\AssetPath.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="Core\Dx12Helpers.h"><Filter>Core</Filter></ClInclude>
+    <ClInclude Include="Assets\ImageLoader.h"><Filter>Assets</Filter></ClInclude>
+    <ClInclude Include="Assets\ObjLoader.h"><Filter>Assets</Filter></ClInclude>
+    <ClInclude Include="Rendering\RenderingSystem.h"><Filter>Rendering</Filter></ClInclude>
+    <ClInclude Include="Rendering\DeferredScene.h"><Filter>Rendering</Filter></ClInclude>
+    <ClInclude Include="Rendering\GBuffer.h"><Filter>Rendering</Filter></ClInclude>
+    <ClInclude Include="Rendering\ScatterScene.h"><Filter>Rendering</Filter></ClInclude>
+    <ClInclude Include="Rendering\SceneProfiles.h"><Filter>Rendering</Filter></ClInclude>
+    <ClInclude Include="Scene\FrustumCuller.h"><Filter>Scene</Filter></ClInclude>
+    <ClInclude Include="Scene\Octree.h"><Filter>Scene</Filter></ClInclude>
+    <ClInclude Include="Scene\SceneObjectManager.h"><Filter>Scene</Filter></ClInclude>
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Shaders\DeferredScene.hlsl"><Filter>Shaders</Filter></None>
+    <None Include="Shaders\ScatterScene.hlsl"><Filter>Shaders</Filter></None>
+    <None Include="Models\Lab1\textured_cube.obj"><Filter>Models</Filter></None>
+    <None Include="Models\Lab1\textured_cube.mtl"><Filter>Models</Filter></None>
+    <None Include="Models\Lab1\check.png"><Filter>Models</Filter></None>
+    <None Include="Models\Lab3\CavePlatform1_Obj.obj"><Filter>Models</Filter></None>
+    <None Include="Models\Lab3\CavePlatform1_Obj.mtl"><Filter>Models</Filter></None>
+    <None Include="Models\Lab3\CavePlatform1_Base_BaseColor.png"><Filter>Models</Filter></None>
+    <None Include="Models\Lab3\CavePlatform1_Base_Normal.png"><Filter>Models</Filter></None>
+    <None Include="Models\Lab3\CavePlatform1_Base_Height.png"><Filter>Models</Filter></None>
+    <None Include="Models\Lab4\Cottage_FREE.obj"><Filter>Models</Filter></None>
+    <None Include="Models\Lab4\Cottage_FREE.mtl"><Filter>Models</Filter></None>
+  </ItemGroup>
+</Project>

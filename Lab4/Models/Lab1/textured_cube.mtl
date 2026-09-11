@@ -1,0 +1,5 @@
+newmtl CheckMaterial
+Kd 1.000 1.000 1.000
+Ks 0.350 0.350 0.350
+Ns 48.000
+map_Kd check.png
