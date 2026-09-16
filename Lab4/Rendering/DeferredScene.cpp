@@ -463,62 +463,236 @@ bool DeferredScene::BuildConstantBuffers(ID3D12Device* device)
 void DeferredScene::UpdatePassConstants(uint32_t width, uint32_t height)
 {
     if (!m_mappedPassCB) return;
+
     const XMMATRIX view = XMLoadFloat4x4(&m_view);
     const XMMATRIX proj = XMLoadFloat4x4(&m_proj);
-    const XMMATRIX viewProj = view * proj;
-    const XMMATRIX invViewProj = XMMatrixInverse(nullptr, viewProj);
-    const XMMATRIX world = BuildWorld(m_options);
+
+    const XMMATRIX model = BuildWorld(m_options);
+    const XMMATRIX modelView = model * view;
+
+    const XMMATRIX invProj =
+        XMMatrixInverse(nullptr, proj);
 
     PassConstants cb{};
-    XMStoreFloat4x4(&cb.World, XMMatrixTranspose(world));
-    XMStoreFloat4x4(&cb.View, XMMatrixTranspose(view));
-    XMStoreFloat4x4(&cb.ViewProj, XMMatrixTranspose(viewProj));
-    XMStoreFloat4x4(&cb.InvViewProj, XMMatrixTranspose(invViewProj));
-    cb.EyePosW = {m_eye.x, m_eye.y, m_eye.z, 1.f};
-    cb.RenderTargetSize = {static_cast<float>(width), static_cast<float>(height), 1.f / width, 1.f / height};
-    cb.TessParams = {m_options.TessFarFactor, m_options.TessNearFactor, m_options.TessNearDistance, m_options.TessFarDistance};
-    cb.DispParams = {m_options.DisplacementScale, 0.f, static_cast<float>(EffectiveRenderMode()), m_options.DisplacementCenter};
-    cb.UvOffsetTiling = {std::fmod(m_time * m_options.UvScrollRate.x, 1.f),
-        std::fmod(m_time * m_options.UvScrollRate.y, 1.f), m_options.UvTiling.x, m_options.UvTiling.y};
-    std::memcpy(m_mappedPassCB, &cb, sizeof(cb));
+
+    XMStoreFloat4x4(
+        &cb.ModelView,
+        XMMatrixTranspose(modelView));
+
+    XMStoreFloat4x4(
+        &cb.Proj,
+        XMMatrixTranspose(proj));
+
+    XMStoreFloat4x4(
+        &cb.InvProj,
+        XMMatrixTranspose(invProj));
+
+    cb.RenderTargetSize = {
+        static_cast<float>(width),
+        static_cast<float>(height),
+        1.f / width,
+        1.f / height
+    };
+
+    cb.TessParams = {
+        m_options.TessFarFactor,
+        m_options.TessNearFactor,
+        m_options.TessNearDistance,
+        m_options.TessFarDistance
+    };
+
+    cb.DispParams = {
+        m_options.DisplacementScale,
+        0.f,
+        static_cast<float>(EffectiveRenderMode()),
+        m_options.DisplacementCenter
+    };
+
+    cb.UvOffsetTiling = {
+        std::fmod(m_time * m_options.UvScrollRate.x, 1.f),
+        std::fmod(m_time * m_options.UvScrollRate.y, 1.f),
+        m_options.UvTiling.x,
+        m_options.UvTiling.y
+    };
+
+    std::memcpy(
+        m_mappedPassCB,
+        &cb,
+        sizeof(cb));
 }
 
 void DeferredScene::UpdateLightConstants(float dt)
 {
     if (!m_mappedLightCB) return;
+
     m_time += dt;
+
+    const XMMATRIX view =
+        XMLoadFloat4x4(&m_view);
+
     LightConstants cb{};
-    cb.AmbientColor = {m_options.AmbientColor.x, m_options.AmbientColor.y, m_options.AmbientColor.z, 1.f};
-    cb.SkyTopColor = {m_options.SkyTopColor.x, m_options.SkyTopColor.y, m_options.SkyTopColor.z, 1.f};
-    cb.BackgroundColor = {m_options.ClearColor.x, m_options.ClearColor.y, m_options.ClearColor.z, 1.f};
+
+    cb.AmbientColor = {
+        m_options.AmbientColor.x,
+        m_options.AmbientColor.y,
+        m_options.AmbientColor.z,
+        1.f
+    };
+
+    cb.SkyTopColor = {
+        m_options.SkyTopColor.x,
+        m_options.SkyTopColor.y,
+        m_options.SkyTopColor.z,
+        1.f
+    };
+
+    cb.BackgroundColor = {
+        m_options.ClearColor.x,
+        m_options.ClearColor.y,
+        m_options.ClearColor.z,
+        1.f
+    };
 
     uint32_t count = 0;
+
     for (const SceneLight& light : m_options.Lights)
     {
-        if (count >= MaxLights) break;
+        if (count >= MaxLights)
+            break;
+
         GpuLight& gpu = cb.Lights[count++];
-        gpu.ColorIntensity = {light.Color.x, light.Color.y, light.Color.z, light.Intensity};
+
+        gpu.ColorIntensity = {
+            light.Color.x,
+            light.Color.y,
+            light.Color.z,
+            light.Intensity
+        };
+
         if (light.LightType == SceneLight::Type::Directional)
         {
-            const auto dir = NormalizeOrFallback(light.Direction, {0.f, -1.f, 0.f});
-            gpu.DirectionSpot = {dir.x, dir.y, dir.z, 0.f};
-            gpu.Params = {0.f, 0.f, 0.f, 0.f};
+            const auto dir =
+                NormalizeOrFallback(
+                    light.Direction,
+                    { 0.f, -1.f, 0.f });
+
+            XMVECTOR dirV =
+                XMLoadFloat3(&dir);
+
+            dirV =
+                XMVector3TransformNormal(
+                    dirV,
+                    view);
+
+            dirV = XMVector3Normalize(dirV);
+
+            XMFLOAT3 result{};
+            XMStoreFloat3(&result, dirV);
+
+            gpu.DirectionSpot = {
+                result.x,
+                result.y,
+                result.z,
+                0.f
+            };
+
+            gpu.Params = {
+                0.f, 0.f, 0.f, 0.f
+            };
         }
         else if (light.LightType == SceneLight::Type::Point)
         {
-            gpu.PositionRange = {light.Position.x, light.Position.y, light.Position.z, light.Range};
-            gpu.Params = {1.f, 0.f, 0.f, 0.f};
+            XMVECTOR posV =
+                XMLoadFloat3(&light.Position);
+
+            posV =
+                XMVector3TransformCoord(
+                    posV,
+                    view);
+
+            XMFLOAT3 result{};
+            XMStoreFloat3(&result, posV);
+
+            gpu.PositionRange = {
+                result.x,
+                result.y,
+                result.z,
+                light.Range
+            };
+
+            gpu.Params = {
+                1.f, 0.f, 0.f, 0.f
+            };
         }
         else
         {
-            const auto dir = NormalizeOrFallback(light.Direction, {0.f, -1.f, 0.f});
-            gpu.PositionRange = {light.Position.x, light.Position.y, light.Position.z, light.Range};
-            gpu.DirectionSpot = {dir.x, dir.y, dir.z, std::cos(XMConvertToRadians(light.OuterConeDegrees))};
-            gpu.Params = {2.f, std::cos(XMConvertToRadians(light.InnerConeDegrees)), 0.f, 0.f};
+            XMVECTOR posV =
+                XMLoadFloat3(&light.Position);
+
+            posV =
+                XMVector3TransformCoord(
+                    posV,
+                    view);
+
+            XMFLOAT3 position{};
+            XMStoreFloat3(&position, posV);
+
+            const auto dir =
+                NormalizeOrFallback(
+                    light.Direction,
+                    { 0.f, -1.f, 0.f });
+
+            XMVECTOR dirV =
+                XMLoadFloat3(&dir);
+
+            dirV =
+                XMVector3TransformNormal(
+                    dirV,
+                    view);
+
+            dirV = XMVector3Normalize(dirV);
+
+            XMFLOAT3 direction{};
+            XMStoreFloat3(&direction, dirV);
+
+            gpu.PositionRange = {
+                position.x,
+                position.y,
+                position.z,
+                light.Range
+            };
+
+            gpu.DirectionSpot = {
+                direction.x,
+                direction.y,
+                direction.z,
+                std::cos(
+                    XMConvertToRadians(
+                        light.OuterConeDegrees))
+            };
+
+            gpu.Params = {
+                2.f,
+                std::cos(
+                    XMConvertToRadians(
+                        light.InnerConeDegrees)),
+                0.f,
+                0.f
+            };
         }
     }
-    cb.LightCount = {static_cast<float>(count), 0.f, 0.f, 0.f};
-    std::memcpy(m_mappedLightCB, &cb, sizeof(cb));
+
+    cb.LightCount = {
+        static_cast<float>(count),
+        0.f,
+        0.f,
+        0.f
+    };
+
+    std::memcpy(
+        m_mappedLightCB,
+        &cb,
+        sizeof(cb));
 }
 
 int DeferredScene::EffectiveRenderMode() const
@@ -528,3 +702,4 @@ int DeferredScene::EffectiveRenderMode() const
     if (m_options.EnableDisplacement && m_options.UseTessellation) mode |= 2;
     return mode;
 }
+    

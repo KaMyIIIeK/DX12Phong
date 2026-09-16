@@ -46,12 +46,14 @@ namespace scene_profiles
     inline DeferredScene::SceneOptions Lab1()
     {
         DeferredScene::SceneOptions o{};
-        o.MeshPath = "Models/Lab1/textured_cube.obj";
+        o.MeshPath = "Models/Lab1/Cottage/Cottage_FREE.obj";
+        o.DiffuseOverridePath =
+            "Models/Lab1/Cottage/Cottage_Clean_Base_Color.png";
         o.SceneScale = 1.35f;
         o.AmbientColor = {0.20f, 0.20f, 0.22f};
         o.ClearColor = {0.035f, 0.045f, 0.065f};
         o.SkyTopColor = {0.10f, 0.16f, 0.28f};
-        o.UvTiling = {3.0f, 3.0f};
+        o.UvTiling = { 1.0f, 1.0f };
         o.UvScrollRate = {0.10f, 0.04f};
         o.Lights = {
             Directional({0.35f, -1.f, 0.25f}, {1.f, 1.f, 1.f}, 1.5f)

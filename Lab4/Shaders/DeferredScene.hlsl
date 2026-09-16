@@ -1,14 +1,13 @@
 cbuffer PassCB : register(b0)
 {
-    float4x4 gWorld;
-    float4x4 gView;
-    float4x4 gViewProj;
-    float4x4 gInvViewProj;
-    float4 gEyePosW;
+    float4x4 gModelView;
+    float4x4 gProj;
+    float4x4 gInvProj;
+
     float4 gRTSize;
-    float4 gTessParams;       // farFactor, nearFactor, nearDist, farDist
-    float4 gDispParams;       // scale, unused, renderMode, heightCenter
-    float4 gUvOffsetTiling;   // offset.xy, tiling.zw
+    float4 gTessParams; // farFactor, nearFactor, nearDist, farDist
+    float4 gDispParams; // scale, unused, renderMode, heightCenter
+    float4 gUvOffsetTiling; // offset.xy, tiling.zw
 };
 
 cbuffer MaterialCB : register(b2)
@@ -34,9 +33,9 @@ struct VSIn
 
 struct VsHsOut
 {
-    float3 PosW : POSITION;
-    float3 NormalW : NORMAL;
-    float3 TangentW : TANGENT;
+    float3 PosL : POSITION;
+    float3 NormalL : NORMAL;
+    float3 TangentL : TANGENT;
     float2 TexC : TEXCOORD;
     float DispWeight : TEXCOORD1;
 };
@@ -44,10 +43,19 @@ struct VsHsOut
 struct GeometryPixelIn
 {
     float4 PosH : SV_POSITION;
-    float3 PosW : POSITION;
-    float3 NormalW : NORMAL;
-    float3 TangentW : TANGENT;
+    float3 PosV : POSITION;
+    float3 NormalV : NORMAL;
+    float3 TangentV : TANGENT;
     float2 TexC : TEXCOORD;
+};
+
+struct HsCpOut
+{
+    float3 PosL : POSITION;
+    float3 NormalL : NORMAL;
+    float3 TangentL : TANGENT;
+    float2 TexC : TEXCOORD;
+    float DispWeight : TEXCOORD1;
 };
 
 float2 ApplyUv(float2 uv)
@@ -58,25 +66,29 @@ float2 ApplyUv(float2 uv)
 VsHsOut GeometryVS(VSIn vin)
 {
     VsHsOut o;
-    float3x3 w3 = (float3x3)gWorld;
-    o.PosW = mul(float4(vin.PosL, 1.0), gWorld).xyz;
-    o.NormalW = mul(vin.NormalL, w3);
-    o.TangentW = mul(vin.TangentL, w3);
+
+    o.PosL = vin.PosL;
+    o.NormalL = vin.NormalL;
+    o.TangentL = vin.TangentL;
     o.TexC = vin.TexC;
     o.DispWeight = vin.DispWeight;
+
     return o;
 }
 
 GeometryPixelIn GeometryFlatVS(VSIn vin)
 {
     GeometryPixelIn o;
-    float3x3 w3 = (float3x3)gWorld;
-    float4 posW = mul(float4(vin.PosL, 1.0), gWorld);
-    o.PosH = mul(posW, gViewProj);
-    o.PosW = posW.xyz;
-    o.NormalW = mul(vin.NormalL, w3);
-    o.TangentW = mul(vin.TangentL, w3);
+
+    float3x3 mv3 = (float3x3) gModelView;
+    float4 posV = mul(float4(vin.PosL, 1.0), gModelView);
+
+    o.PosH = mul(posV, gProj);
+    o.PosV = posV.xyz;
+    o.NormalV = mul(vin.NormalL, mv3);
+    o.TangentV = mul(vin.TangentL, mv3);
     o.TexC = vin.TexC;
+
     return o;
 }
 
@@ -86,29 +98,45 @@ struct HsConstData
     float Inside : SV_InsideTessFactor;
 };
 
-struct HsCpOut
-{
-    float3 PosW : POSITION;
-    float3 NormalW : NORMAL;
-    float3 TangentW : TANGENT;
-    float2 TexC : TEXCOORD;
-    float DispWeight : TEXCOORD1;
-};
-
 float CalcEdgeTess(float3 p0, float3 p1)
 {
-    float d = distance(0.5 * (p0 + p1), gEyePosW.xyz);
-    float t = saturate((d - gTessParams.z) / max(gTessParams.w - gTessParams.z, 0.001));
-    return lerp(gTessParams.y, gTessParams.x, t);
+    float3 midpointL = 0.5 * (p0 + p1);
+
+    float3 midpointV =
+        mul(float4(midpointL, 1.0), gModelView).xyz;
+
+    float d = length(midpointV);
+
+    float t = saturate(
+        (d - gTessParams.z) /
+        max(gTessParams.w - gTessParams.z, 0.001));
+
+    return lerp(
+        gTessParams.y,
+        gTessParams.x,
+        t);
 }
 
-HsConstData HsPatchConst(InputPatch<VsHsOut, 3> p, uint pid : SV_PrimitiveID)
+HsConstData HsPatchConst(
+    InputPatch<VsHsOut, 3> p,
+    uint pid : SV_PrimitiveID)
 {
     HsConstData o;
-    o.Edges[0] = CalcEdgeTess(p[1].PosW, p[2].PosW);
-    o.Edges[1] = CalcEdgeTess(p[2].PosW, p[0].PosW);
-    o.Edges[2] = CalcEdgeTess(p[0].PosW, p[1].PosW);
-    o.Inside = (o.Edges[0] + o.Edges[1] + o.Edges[2]) / 3.0;
+
+    o.Edges[0] =
+        CalcEdgeTess(p[1].PosL, p[2].PosL);
+
+    o.Edges[1] =
+        CalcEdgeTess(p[2].PosL, p[0].PosL);
+
+    o.Edges[2] =
+        CalcEdgeTess(p[0].PosL, p[1].PosL);
+
+    o.Inside =
+        (o.Edges[0] +
+         o.Edges[1] +
+         o.Edges[2]) / 3.0;
+
     return o;
 }
 
@@ -118,46 +146,91 @@ HsConstData HsPatchConst(InputPatch<VsHsOut, 3> p, uint pid : SV_PrimitiveID)
 [outputcontrolpoints(3)]
 [patchconstantfunc("HsPatchConst")]
 [maxtessfactor(32.0)]
-HsCpOut GeometryHS(InputPatch<VsHsOut, 3> p, uint cpId : SV_OutputControlPointID)
+
+HsCpOut GeometryHS(
+    InputPatch<VsHsOut, 3> p,
+    uint cpId : SV_OutputControlPointID)
 {
     HsCpOut o;
-    o.PosW = p[cpId].PosW;
-    o.NormalW = p[cpId].NormalW;
-    o.TangentW = p[cpId].TangentW;
+
+    o.PosL = p[cpId].PosL;
+    o.NormalL = p[cpId].NormalL;
+    o.TangentL = p[cpId].TangentL;
     o.TexC = p[cpId].TexC;
     o.DispWeight = p[cpId].DispWeight;
+
     return o;
 }
 
 [domain("tri")]
-GeometryPixelIn GeometryDS(HsConstData hsd, float3 bary : SV_DomainLocation, const OutputPatch<HsCpOut, 3> p)
+GeometryPixelIn GeometryDS(
+    HsConstData hsd,
+    float3 bary : SV_DomainLocation,
+    const OutputPatch<HsCpOut, 3> p)
 {
     GeometryPixelIn o;
-    float3 posW = bary.x*p[0].PosW + bary.y*p[1].PosW + bary.z*p[2].PosW;
-    float3 normalW = normalize(bary.x*p[0].NormalW + bary.y*p[1].NormalW + bary.z*p[2].NormalW);
-    float3 tangentW = normalize(bary.x*p[0].TangentW + bary.y*p[1].TangentW + bary.z*p[2].TangentW);
-    float2 texC = bary.x*p[0].TexC + bary.y*p[1].TexC + bary.z*p[2].TexC;
-    float dispWeight = saturate(
-        bary.x*p[0].DispWeight +
-        bary.y*p[1].DispWeight +
-        bary.z*p[2].DispWeight);
 
-    int mode = (int)gDispParams.z;
+    float3 posL =
+        bary.x * p[0].PosL +
+        bary.y * p[1].PosL +
+        bary.z * p[2].PosL;
+
+    float3 normalL = normalize(
+        bary.x * p[0].NormalL +
+        bary.y * p[1].NormalL +
+        bary.z * p[2].NormalL);
+
+    float3 tangentL = normalize(
+        bary.x * p[0].TangentL +
+        bary.y * p[1].TangentL +
+        bary.z * p[2].TangentL);
+
+    float2 texC =
+        bary.x * p[0].TexC +
+        bary.y * p[1].TexC +
+        bary.z * p[2].TexC;
+
+    float dispWeight = saturate(
+        bary.x * p[0].DispWeight +
+        bary.y * p[1].DispWeight +
+        bary.z * p[2].DispWeight);
+
+    int mode = (int) gDispParams.z;
+
     if (mode == 2 || mode == 3)
     {
-        float height = gDisplacementMap.SampleLevel(
-            gDisplacementSampler, ApplyUv(texC), 0).r;
+        float height =
+            gDisplacementMap.SampleLevel(
+                gDisplacementSampler,
+                ApplyUv(texC),
+                0).r;
 
-        posW += normalW
-            * ((height - gDispParams.w) * gDispParams.x)
+        posL += normalL
+            * ((height - gDispParams.w)
+            * gDispParams.x)
             * dispWeight;
     }
 
-    o.PosH = mul(float4(posW, 1.0), gViewProj);
-    o.PosW = posW;
-    o.NormalW = normalW;
-    o.TangentW = tangentW;
+    float3x3 mv3 =
+        (float3x3) gModelView;
+
+    float4 posV =
+        mul(float4(posL, 1.0), gModelView);
+
+    float3 normalV =
+        normalize(mul(normalL, mv3));
+
+    float3 tangentV =
+        normalize(mul(tangentL, mv3));
+
+    o.PosH =
+        mul(posV, gProj);
+
+    o.PosV = posV.xyz;
+    o.NormalV = normalV;
+    o.TangentV = tangentV;
     o.TexC = texC;
+
     return o;
 }
 
@@ -170,21 +243,39 @@ struct GBufferOut
 GBufferOut GeometryPS(GeometryPixelIn pin)
 {
     GBufferOut o;
+
     float2 uv = ApplyUv(pin.TexC);
     float4 tex = gDiffuseMap.Sample(gSampler, uv);
-    o.AlbedoSpec = float4(tex.rgb * gBaseColor.rgb, gSurfaceParams.x);
 
-    int mode = (int)gDispParams.z;
-    float3 finalNormal = normalize(pin.NormalW);
+    o.AlbedoSpec =
+        float4(tex.rgb * gBaseColor.rgb, gSurfaceParams.x);
+
+    int mode = (int) gDispParams.z;
+
+    float3 finalNormal = normalize(pin.NormalV);
+
     if (mode == 1 || mode == 3)
     {
-        float3 N = normalize(pin.NormalW);
-        float3 T = normalize(pin.TangentW - dot(pin.TangentW, N) * N);
+        float3 N = normalize(pin.NormalV);
+
+        float3 T = normalize(
+            pin.TangentV -
+            dot(pin.TangentV, N) * N);
+
         float3 B = cross(N, T);
-        float3 normalTS = gNormalMap.Sample(gSampler, uv).rgb * 2.0 - 1.0;
-        finalNormal = normalize(normalTS.x * T + normalTS.y * B + normalTS.z * N);
+
+        float3 normalTS =
+            gNormalMap.Sample(gSampler, uv).rgb * 2.0 - 1.0;
+
+        finalNormal = normalize(
+            normalTS.x * T +
+            normalTS.y * B +
+            normalTS.z * N);
     }
-    o.Normal = float4(finalNormal, gSurfaceParams.y);
+
+    o.Normal =
+        float4(finalNormal, gSurfaceParams.y);
+
     return o;
 }
 
@@ -224,11 +315,16 @@ QuadVSOut LightingVS(uint id : SV_VertexID)
     return o;
 }
 
-float3 ReconstructWorldPos(float2 uv, float depth)
+float3 ReconstructViewPos(float2 uv, float depth)
 {
-    float4 clip = float4(uv * float2(2.0, -2.0) + float2(-1.0, 1.0), depth, 1.0);
-    float4 world = mul(clip, gInvViewProj);
-    return world.xyz / world.w;
+    float4 clip = float4(
+        uv * float2(2.0, -2.0) + float2(-1.0, 1.0),
+        depth,
+        1.0);
+
+    float4 view = mul(clip, gInvProj);
+
+    return view.xyz / view.w;
 }
 
 float4 LightingPS(QuadVSOut pin) : SV_TARGET
@@ -245,8 +341,8 @@ float4 LightingPS(QuadVSOut pin) : SV_TARGET
     float4 albedoSpec = gAlbedoSpecTex.Load(coords);
     float4 nShiny = gNormalTex.Load(coords);
     float3 N = normalize(nShiny.xyz);
-    float3 posW = ReconstructWorldPos(uv, depth);
-    float3 V = normalize(gEyePosW.xyz - posW);
+    float3 posV = ReconstructViewPos(uv, depth);
+    float3 V = normalize(-posV);
     float3 color = gAmbientColor.rgb * albedoSpec.rgb;
 
     int count = (int)gLightCount.x;
@@ -262,7 +358,7 @@ float4 LightingPS(QuadVSOut pin) : SV_TARGET
         }
         else
         {
-            float3 toLight = light.PositionRange.xyz - posW;
+            float3 toLight = light.PositionRange.xyz - posV;
             float dist = length(toLight);
             if (dist >= light.PositionRange.w) continue;
             L = toLight / max(dist, 0.0001);

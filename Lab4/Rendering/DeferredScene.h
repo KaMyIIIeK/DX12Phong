@@ -79,15 +79,14 @@ public:
 private:
     struct alignas(16) PassConstants
     {
-        DirectX::XMFLOAT4X4 World{};
-        DirectX::XMFLOAT4X4 View{};
-        DirectX::XMFLOAT4X4 ViewProj{};
-        DirectX::XMFLOAT4X4 InvViewProj{};
-        DirectX::XMFLOAT4 EyePosW{0.f, 0.f, 0.f, 1.f};
-        DirectX::XMFLOAT4 RenderTargetSize{1.f, 1.f, 1.f, 1.f};
-        DirectX::XMFLOAT4 TessParams{1.f, 1.f, 1.f, 1.f};
-        DirectX::XMFLOAT4 DispParams{0.f, 0.f, 0.f, 0.f};
-        DirectX::XMFLOAT4 UvOffsetTiling{0.f, 0.f, 1.f, 1.f};
+        DirectX::XMFLOAT4X4 ModelView{};
+        DirectX::XMFLOAT4X4 Proj{};
+        DirectX::XMFLOAT4X4 InvProj{};
+
+        DirectX::XMFLOAT4 RenderTargetSize{ 1.f, 1.f, 1.f, 1.f };
+        DirectX::XMFLOAT4 TessParams{ 1.f, 1.f, 1.f, 1.f };
+        DirectX::XMFLOAT4 DispParams{ 0.f, 0.f, 0.f, 0.f };
+        DirectX::XMFLOAT4 UvOffsetTiling{ 0.f, 0.f, 1.f, 1.f };
     };
 
     struct alignas(16) GpuLight
