@@ -1,0 +1,144 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <ItemGroup Label="ProjectConfigurations">
+    <ProjectConfiguration Include="Debug|x64"><Configuration>Debug</Configuration><Platform>x64</Platform></ProjectConfiguration>
+    <ProjectConfiguration Include="Release|x64"><Configuration>Release</Configuration><Platform>x64</Platform></ProjectConfiguration>
+  </ItemGroup>
+  <PropertyGroup Label="Globals">
+    <VCProjectVersion>17.0</VCProjectVersion>
+    <Keyword>Win32Proj</Keyword>
+    <ProjectGuid>{67A024C3-8DC5-4BC6-8B11-4C31DCA0E764}</ProjectGuid>
+    <RootNamespace>Lab4</RootNamespace>
+    <WindowsTargetPlatformVersion>10.0</WindowsTargetPlatformVersion>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.Default.props" />
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>true</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
+    <ConfigurationType>Application</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>Unicode</CharacterSet>
+  </PropertyGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
+  <PropertyGroup Label="UserMacros" />
+  <PropertyGroup>
+    <OutDir>$(SolutionDir)x64\$(Configuration)\</OutDir>
+    <IntDir>$(ProjectDir)x64\$(Configuration)\</IntDir>
+    <TargetName>CG_Labs_1_4</TargetName>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>_DEBUG;UNICODE;_UNICODE;WIN32_LEAN_AND_MEAN;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>$(ProjectDir)Core;$(ProjectDir)Assets;$(ProjectDir)Rendering;$(ProjectDir)Scene;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <GenerateDebugInformation>true</GenerateDebugInformation>
+      <AdditionalDependencies>d3d12.lib;dxgi.lib;d3dcompiler.lib;dxguid.lib;windowscodecs.lib;ole32.lib;user32.lib;gdi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>NDEBUG;UNICODE;_UNICODE;WIN32_LEAN_AND_MEAN;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp17</LanguageStandard>
+      <AdditionalIncludeDirectories>$(ProjectDir)Core;$(ProjectDir)Assets;$(ProjectDir)Rendering;$(ProjectDir)Scene;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Windows</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <AdditionalDependencies>d3d12.lib;dxgi.lib;d3dcompiler.lib;dxguid.lib;windowscodecs.lib;ole32.lib;user32.lib;gdi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemGroup>
+    <ClCompile Include="Core\main.cpp" />
+    <ClCompile Include="Core\App.cpp" />
+    <ClCompile Include="Core\Input.cpp" />
+    <ClCompile Include="Core\Window.cpp" />
+    <ClCompile Include="Assets\ImageLoader.cpp" />
+    <ClCompile Include="Assets\ObjLoader.cpp" />
+    <ClCompile Include="Rendering\RenderingSystem.cpp" />
+    <ClCompile Include="Rendering\DeferredScene.cpp" />
+    <ClCompile Include="Rendering\GBuffer.cpp" />
+    <ClCompile Include="Rendering\ScatterScene.cpp" />
+    <ClCompile Include="Scene\FrustumCuller.cpp" />
+    <ClCompile Include="Scene\Octree.cpp" />
+    <ClCompile Include="Scene\SceneObjectManager.cpp" />
+  </ItemGroup>
+  <ItemGroup>
+    <ClInclude Include="Core\App.h" />
+    <ClInclude Include="Core\Input.h" />
+    <ClInclude Include="Core\Window.h" />
+    <ClInclude Include="Core\AssetPath.h" />
+    <ClInclude Include="Core\Dx12Helpers.h" />
+    <ClInclude Include="Assets\ImageLoader.h" />
+    <ClInclude Include="Assets\ObjLoader.h" />
+    <ClInclude Include="Rendering\RenderingSystem.h" />
+    <ClInclude Include="Rendering\DeferredScene.h" />
+    <ClInclude Include="Rendering\GBuffer.h" />
+    <ClInclude Include="Rendering\ScatterScene.h" />
+    <ClInclude Include="Rendering\SceneProfiles.h" />
+    <ClInclude Include="Scene\FrustumCuller.h" />
+    <ClInclude Include="Scene\Octree.h" />
+    <ClInclude Include="Scene\SceneObjectManager.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Shaders\DeferredScene.hlsl" />
+    <None Include="Shaders\ScatterScene.hlsl" />
+    <None Include="Models\Lab1\textured_cube.obj" />
+    <None Include="Models\Lab1\textured_cube.mtl" />
+    <None Include="Models\Lab1\check.png" />
+    <None Include="Models\Lab3\CavePlatform1_Obj.obj" />
+    <None Include="Models\Lab3\CavePlatform1_Obj.mtl" />
+    <None Include="Models\Lab3\CavePlatform1_Base_BaseColor.png" />
+    <None Include="Models\Lab3\CavePlatform1_Base_Normal.png" />
+    <None Include="Models\Lab3\CavePlatform1_Base_Height.png" />
+    <None Include="Models\Lab4\Cottage_FREE.obj" />
+    <None Include="Models\Lab4\Cottage_FREE.mtl" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ClCompile Include="Rendering\ShadowMap.cpp" />
+    <ClInclude Include="Rendering\ShadowMap.h" />
+    <ClCompile Include="Rendering\ParticleScene.cpp" />
+    <ClInclude Include="Rendering\ParticleScene.h" />
+    <ClCompile Include="Rendering\SceneRenderTarget.cpp" />
+    <ClInclude Include="Rendering\SceneRenderTarget.h" />
+    <ClCompile Include="Rendering\PostProcessPass.cpp" />
+    <ClCompile Include="Rendering\TerrainScene.cpp" />
+    <ClCompile Include="Rendering\TemporalAAPass.cpp" />
+    <ClInclude Include="Rendering\PostProcessPass.h" />
+    <ClInclude Include="Rendering\TerrainScene.h" />
+    <ClInclude Include="Rendering\TemporalAAPass.h" />
+    <ClInclude Include="Rendering\ShadowedScene.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Shaders\HalftonePost.hlsl" />
+    <None Include="Shaders\OutlinePost.hlsl" />
+    <None Include="Shaders\ParticleScene.hlsl" />
+    <None Include="Shaders\PostProcessCommon.hlsl" />
+    <None Include="Shaders\PostProcessComposite.hlsl" />
+    <None Include="Shaders\ShadowCommon.hlsl" />
+    <None Include="Shaders\TerrainScene.hlsl" />
+    <None Include="Shaders\TemporalAA.hlsl" />
+    <None Include="Meshes\**\*.obj;Meshes\**\*.mtl;Meshes\**\*.tga;Meshes\**\*.png" />
+  </ItemGroup>
+  <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+</Project>
