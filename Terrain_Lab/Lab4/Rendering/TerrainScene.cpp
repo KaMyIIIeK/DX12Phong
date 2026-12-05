@@ -57,10 +57,12 @@ bool TerrainScene::Initialize(ID3D12Device* device, ID3D12CommandQueue* queue,
     dx12::ThrowIfFailed(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT,
         allocator.Get(), nullptr, IID_PPV_ARGS(&list)), "Terrain upload list");
     std::vector<ComPtr<ID3D12Resource>> uploads;
-    if (!BuildGrid(device, list.Get(), uploads) || !BuildHeightMap(device, list.Get(), uploads))
+    if (!BuildGrid(device, list.Get(), uploads) || !BuildBox(device, list.Get(), uploads) ||
+        !BuildHeightMap(device, list.Get(), uploads))
         return false;
     dx12::ExecuteAndWait(device, queue, list.Get());
     BuildDepth(device);
+    BuildShadowMap(device);
     return true;
 }
 
@@ -70,7 +72,11 @@ void TerrainScene::Shutdown()
     m_mappedPass = nullptr;
     m_depth.Reset(); m_dsvHeap.Reset(); m_passBuffer.Reset();
     m_heightMap.Reset(); m_srvHeap.Reset();
+    m_shadowMap.Reset(); m_shadowDsvHeap.Reset(); m_shadowPipeline.Reset(); m_shadowVS.Reset();
     m_vertexBuffer.Reset(); m_indexBuffer.Reset();
+    m_boxVertexBuffer.Reset(); m_boxIndexBuffer.Reset();
+    m_boxPipeline.Reset(); m_boxShadowPipeline.Reset();
+    m_boxVS.Reset(); m_boxPS.Reset(); m_boxShadowVS.Reset();
     m_pipeline.Reset(); m_rootSignature.Reset(); m_vs.Reset(); m_ps.Reset();
     m_tiles.clear();
 }
@@ -86,15 +92,19 @@ void TerrainScene::OnResize(ID3D12Device* device, uint32_t width, uint32_t heigh
 bool TerrainScene::BuildRootSignature(ID3D12Device* device)
 {
     const auto range = dx12::DescriptorRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 0);
-    D3D12_ROOT_PARAMETER params[3]{};
+    const auto shadowRange = dx12::DescriptorRange(D3D12_DESCRIPTOR_RANGE_TYPE_SRV, 1, 1);
+    D3D12_ROOT_PARAMETER params[4]{};
     dx12::SetRootCbv(params[0], 0, D3D12_SHADER_VISIBILITY_ALL);
     dx12::SetRootConstants(params[1], 1, 8, D3D12_SHADER_VISIBILITY_ALL);
     dx12::SetRootTable(params[2], range, D3D12_SHADER_VISIBILITY_ALL);
-    const auto sampler = dx12::StaticSampler(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR,
-        D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_SHADER_VISIBILITY_ALL);
+    dx12::SetRootTable(params[3], shadowRange, D3D12_SHADER_VISIBILITY_PIXEL);
+    const D3D12_STATIC_SAMPLER_DESC samplers[] = {
+        dx12::StaticSampler(0, D3D12_FILTER_MIN_MAG_MIP_LINEAR,
+            D3D12_TEXTURE_ADDRESS_MODE_CLAMP, D3D12_SHADER_VISIBILITY_ALL),
+        dx12::ShadowComparisonSampler(1)};
     D3D12_ROOT_SIGNATURE_DESC desc{};
     desc.NumParameters = static_cast<UINT>(_countof(params)); desc.pParameters = params;
-    desc.NumStaticSamplers = 1; desc.pStaticSamplers = &sampler;
+    desc.NumStaticSamplers = static_cast<UINT>(_countof(samplers)); desc.pStaticSamplers = samplers;
     desc.Flags = D3D12_ROOT_SIGNATURE_FLAG_ALLOW_INPUT_ASSEMBLER_INPUT_LAYOUT;
     return dx12::CreateRootSignature(device, desc, m_rootSignature);
 }
@@ -118,7 +128,10 @@ bool TerrainScene::BuildShaders()
         }
         return true;
     };
-    return compile("TerrainVS", "vs_5_0", m_vs) && compile("TerrainPS", "ps_5_0", m_ps);
+    return compile("TerrainVS", "vs_5_0", m_vs) && compile("TerrainPS", "ps_5_0", m_ps)
+        && compile("TerrainShadowVS", "vs_5_0", m_shadowVS)
+        && compile("BoxVS", "vs_5_0", m_boxVS) && compile("BoxPS", "ps_5_0", m_boxPS)
+        && compile("BoxShadowVS", "vs_5_0", m_boxShadowVS);
 }
 
 bool TerrainScene::BuildPipeline(ID3D12Device* device, DXGI_FORMAT outputFormat)
@@ -144,7 +157,56 @@ bool TerrainScene::BuildPipeline(ID3D12Device* device, DXGI_FORMAT outputFormat)
     pso.DSVFormat = DXGI_FORMAT_D32_FLOAT;
     pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     pso.NumRenderTargets = 1; pso.RTVFormats[0] = outputFormat; pso.SampleDesc.Count = 1;
-    return SUCCEEDED(device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_pipeline)));
+    if (FAILED(device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_pipeline)))) return false;
+    // A second pipeline writes only depth from the light's point of view.
+    pso.VS = dx12::ShaderBytecode(m_shadowVS.Get());
+    pso.PS = {};
+    pso.NumRenderTargets = 0; pso.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
+    pso.RasterizerState.DepthBias = 128;
+    pso.RasterizerState.SlopeScaledDepthBias = 1.5f;
+    if (FAILED(device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_shadowPipeline)))) return false;
+
+    D3D12_INPUT_ELEMENT_DESC boxLayout[2] = {
+        {"POSITION",0,DXGI_FORMAT_R32G32B32_FLOAT,0,0,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
+        {"NORMAL",0,DXGI_FORMAT_R32G32B32_FLOAT,0,12,D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA,0},
+    };
+    pso.InputLayout = {boxLayout, static_cast<UINT>(_countof(boxLayout))};
+    pso.VS = dx12::ShaderBytecode(m_boxVS.Get()); pso.PS = dx12::ShaderBytecode(m_boxPS.Get());
+    pso.NumRenderTargets = 1; pso.RTVFormats[0] = outputFormat;
+    pso.RasterizerState.DepthBias = 0; pso.RasterizerState.SlopeScaledDepthBias = 0.f;
+    if (FAILED(device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_boxPipeline)))) return false;
+    pso.VS = dx12::ShaderBytecode(m_boxShadowVS.Get()); pso.PS = {};
+    pso.NumRenderTargets = 0; pso.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
+    pso.RasterizerState.DepthBias = 128; pso.RasterizerState.SlopeScaledDepthBias = 1.5f;
+    return SUCCEEDED(device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_boxShadowPipeline)));
+}
+
+bool TerrainScene::BuildBox(ID3D12Device* device, ID3D12GraphicsCommandList* list,
+                            std::vector<ComPtr<ID3D12Resource>>& uploads)
+{
+    // Each face has its own normal; the same unit box is reused for all ten cubes.
+    const BoxVertex vertices[] = {
+        {{-.5f,-.5f,-.5f},{0,0,-1}}, {{-.5f,.5f,-.5f},{0,0,-1}}, {{.5f,.5f,-.5f},{0,0,-1}}, {{.5f,-.5f,-.5f},{0,0,-1}},
+        {{.5f,-.5f,.5f},{0,0,1}}, {{.5f,.5f,.5f},{0,0,1}}, {{-.5f,.5f,.5f},{0,0,1}}, {{-.5f,-.5f,.5f},{0,0,1}},
+        {{-.5f,-.5f,.5f},{-1,0,0}}, {{-.5f,.5f,.5f},{-1,0,0}}, {{-.5f,.5f,-.5f},{-1,0,0}}, {{-.5f,-.5f,-.5f},{-1,0,0}},
+        {{.5f,-.5f,-.5f},{1,0,0}}, {{.5f,.5f,-.5f},{1,0,0}}, {{.5f,.5f,.5f},{1,0,0}}, {{.5f,-.5f,.5f},{1,0,0}},
+        {{-.5f,.5f,-.5f},{0,1,0}}, {{-.5f,.5f,.5f},{0,1,0}}, {{.5f,.5f,.5f},{0,1,0}}, {{.5f,.5f,-.5f},{0,1,0}},
+        {{-.5f,-.5f,.5f},{0,-1,0}}, {{-.5f,-.5f,-.5f},{0,-1,0}}, {{.5f,-.5f,-.5f},{0,-1,0}}, {{.5f,-.5f,.5f},{0,-1,0}},
+    };
+    uint32_t indices[36]{};
+    for (uint32_t face=0; face<6; ++face)
+    {
+        const uint32_t v=face*4, i=face*6;
+        indices[i]=v; indices[i+1]=v+1; indices[i+2]=v+2;
+        indices[i+3]=v; indices[i+4]=v+2; indices[i+5]=v+3;
+    }
+    ComPtr<ID3D12Resource> vbUpload, ibUpload;
+    m_boxVertexBuffer=dx12::CreateDefaultBuffer(device,list,vertices,sizeof(vertices),vbUpload);
+    m_boxIndexBuffer=dx12::CreateDefaultBuffer(device,list,indices,sizeof(indices),ibUpload);
+    uploads.push_back(vbUpload); uploads.push_back(ibUpload);
+    m_boxVbv={m_boxVertexBuffer->GetGPUVirtualAddress(),sizeof(vertices),sizeof(BoxVertex)};
+    m_boxIbv={m_boxIndexBuffer->GetGPUVirtualAddress(),sizeof(indices),DXGI_FORMAT_R32_UINT};
+    return true;
 }
 
 bool TerrainScene::BuildGrid(ID3D12Device* device, ID3D12GraphicsCommandList* list,
@@ -218,6 +280,31 @@ bool TerrainScene::BuildHeightMap(ID3D12Device* device, ID3D12GraphicsCommandLis
                     heights[dst]=height;
                 }
         }
+    // Level a small patch of the heightmap under the cube and blend it into the terrain.
+    // This lets the lowest cube sit directly on the ground across its whole footprint.
+    auto sampleIndex=[](float world) {
+        return static_cast<int>((world/TerrainSize+0.5f)*(HeightMapSize-1));
+    };
+    constexpr float flatRadius=CubeSize*.5f+1.f;
+    constexpr float blendWidth=5.f;
+    constexpr float outerRadius=flatRadius+blendWidth;
+    const int x0=std::max(0,sampleIndex(TowerX-outerRadius)-1);
+    const int x1=std::min(static_cast<int>(HeightMapSize)-1,sampleIndex(TowerX+outerRadius)+1);
+    const int z0=std::max(0,sampleIndex(TowerZ-outerRadius)-1);
+    const int z1=std::min(static_cast<int>(HeightMapSize)-1,sampleIndex(TowerZ+outerRadius)+1);
+    const float flatHeight=heights[static_cast<size_t>(sampleIndex(TowerZ))*HeightMapSize+sampleIndex(TowerX)];
+    m_towerBase=flatHeight*MaxHeight-0.02f;
+    for (int z=z0; z<=z1; ++z)
+        for (int x=x0; x<=x1; ++x)
+        {
+            const float wx=(static_cast<float>(x)/(HeightMapSize-1)-.5f)*TerrainSize;
+            const float wz=(static_cast<float>(z)/(HeightMapSize-1)-.5f)*TerrainSize;
+            const float distance=std::max(std::abs(wx-TowerX),std::abs(wz-TowerZ));
+            const float t=std::clamp((distance-flatRadius)/blendWidth,0.f,1.f);
+            const float smooth=t*t*(3.f-2.f*t);
+            float& h=heights[static_cast<size_t>(z)*HeightMapSize+x];
+            h=flatHeight+(h-flatHeight)*smooth;
+        }
     m_heightMap=dx12::CreateTexture2D(device,HeightMapSize,HeightMapSize,DXGI_FORMAT_R32_FLOAT,D3D12_RESOURCE_STATE_COPY_DEST);
     const auto desc=m_heightMap->GetDesc(); D3D12_PLACED_SUBRESOURCE_FOOTPRINT fp{}; UINT64 bytes=0;
     device->GetCopyableFootprints(&desc,0,1,0,&fp,nullptr,nullptr,&bytes);
@@ -238,9 +325,10 @@ bool TerrainScene::BuildHeightMap(ID3D12Device* device, ID3D12GraphicsCommandLis
     barrier.Transition.StateAfter=D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE|D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
     barrier.Transition.Subresource=D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES; list->ResourceBarrier(1,&barrier);
     uploads.push_back(upload);
-    D3D12_DESCRIPTOR_HEAP_DESC heap{}; heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; heap.NumDescriptors=1;
+    D3D12_DESCRIPTOR_HEAP_DESC heap{}; heap.Type=D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV; heap.NumDescriptors=2;
     heap.Flags=D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     dx12::ThrowIfFailed(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&m_srvHeap)),"Terrain SRV heap");
+    m_srvStride=device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     D3D12_SHADER_RESOURCE_VIEW_DESC srv{}; srv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
     srv.Format=DXGI_FORMAT_R32_FLOAT; srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D; srv.Texture2D.MipLevels=1;
     device->CreateShaderResourceView(m_heightMap.Get(),&srv,m_srvHeap->GetCPUDescriptorHandleForHeapStart());
@@ -267,17 +355,80 @@ void TerrainScene::BuildDepth(ID3D12Device* device)
     device->CreateDepthStencilView(m_depth.Get(),nullptr,m_dsvHeap->GetCPUDescriptorHandleForHeapStart());
 }
 
-void TerrainScene::SelectTiles(const XMFLOAT4X4& viewProj, const XMFLOAT3& eye)
+void TerrainScene::BuildShadowMap(ID3D12Device* device)
+{
+    D3D12_DESCRIPTOR_HEAP_DESC heap{};
+    heap.Type = D3D12_DESCRIPTOR_HEAP_TYPE_DSV; heap.NumDescriptors = 1;
+    dx12::ThrowIfFailed(device->CreateDescriptorHeap(&heap,IID_PPV_ARGS(&m_shadowDsvHeap)),"Terrain shadow DSV heap");
+    D3D12_CLEAR_VALUE clear{};
+    clear.Format = DXGI_FORMAT_D32_FLOAT; clear.DepthStencil.Depth = 1.f;
+    m_shadowState = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+    m_shadowMap = dx12::CreateTexture2D(device,ShadowMapSize,ShadowMapSize,DXGI_FORMAT_R32_TYPELESS,
+        m_shadowState,D3D12_RESOURCE_FLAG_ALLOW_DEPTH_STENCIL,&clear);
+    D3D12_DEPTH_STENCIL_VIEW_DESC dsv{};
+    dsv.Format = DXGI_FORMAT_D32_FLOAT; dsv.ViewDimension = D3D12_DSV_DIMENSION_TEXTURE2D;
+    device->CreateDepthStencilView(m_shadowMap.Get(),&dsv,m_shadowDsvHeap->GetCPUDescriptorHandleForHeapStart());
+    D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+    srv.Format = DXGI_FORMAT_R32_FLOAT; srv.ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+    srv.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING; srv.Texture2D.MipLevels = 1;
+    auto handle = m_srvHeap->GetCPUDescriptorHandleForHeapStart(); handle.ptr += m_srvStride;
+    device->CreateShaderResourceView(m_shadowMap.Get(),&srv,handle);
+}
+
+void TerrainScene::DrawShadowMap(ID3D12GraphicsCommandList* cmdList)
+{
+    dx12::TransitionResource(cmdList,m_shadowMap.Get(),m_shadowState,D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    const D3D12_VIEWPORT viewport{0.f,0.f,static_cast<float>(ShadowMapSize),static_cast<float>(ShadowMapSize),0.f,1.f};
+    const D3D12_RECT scissor{0,0,static_cast<LONG>(ShadowMapSize),static_cast<LONG>(ShadowMapSize)};
+    const auto dsv=m_shadowDsvHeap->GetCPUDescriptorHandleForHeapStart();
+    cmdList->RSSetViewports(1,&viewport); cmdList->RSSetScissorRects(1,&scissor);
+    cmdList->OMSetRenderTargets(0,nullptr,FALSE,&dsv);
+    cmdList->ClearDepthStencilView(dsv,D3D12_CLEAR_FLAG_DEPTH,1.f,0,0,nullptr);
+    cmdList->SetGraphicsRootSignature(m_rootSignature.Get()); cmdList->SetPipelineState(m_shadowPipeline.Get());
+    cmdList->SetGraphicsRootConstantBufferView(0,m_passBuffer->GetGPUVirtualAddress());
+    ID3D12DescriptorHeap* heaps[]={m_srvHeap.Get()}; cmdList->SetDescriptorHeaps(1,heaps);
+    cmdList->SetGraphicsRootDescriptorTable(2,m_srvHeap->GetGPUDescriptorHandleForHeapStart());
+    cmdList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    cmdList->IASetVertexBuffers(0,1,&m_vbv); cmdList->IASetIndexBuffer(&m_ibv);
+    // Use the same LOD geometry as the camera, including off-camera casters.
+    constexpr uint32_t surfaceIndices = (GridResolution-1)*(GridResolution-1)*6;
+    for(const Tile& selected:m_tiles)
+    {
+        const float tile[8]={selected.X,selected.Z,selected.Size,static_cast<float>(selected.Level),
+            0.f,0.f,SkirtDepth,0.f};
+        cmdList->SetGraphicsRoot32BitConstants(1,8,tile,0);
+        // Skirts hide LOD seams but should not cast artificial walls of shadow.
+        cmdList->DrawIndexedInstanced(surfaceIndices,1,0,0,0);
+    }
+    DrawTower(cmdList,true);
+    dx12::TransitionResource(cmdList,m_shadowMap.Get(),m_shadowState,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+}
+
+void TerrainScene::DrawTower(ID3D12GraphicsCommandList* cmdList, bool shadowPass)
+{
+    cmdList->SetPipelineState(shadowPass ? m_boxShadowPipeline.Get() : m_boxPipeline.Get());
+    cmdList->IASetVertexBuffers(0,1,&m_boxVbv); cmdList->IASetIndexBuffer(&m_boxIbv);
+    auto drawBox=[&](float centerY) {
+        // For box draws gTile = position and width; gTileFlags = height, depth, unused, shadows.
+        const float constants[8]={TowerX,centerY,TowerZ,CubeSize,CubeSize,CubeSize,0.f,m_shadowsEnabled?1.f:0.f};
+        cmdList->SetGraphicsRoot32BitConstants(1,8,constants,0);
+        cmdList->DrawIndexedInstanced(36,1,0,0,0);
+    };
+    for (uint32_t i=0; i<TowerCubeCount; ++i)
+        drawBox(m_towerBase+(static_cast<float>(i)+.5f)*CubeSize);
+}
+
+void TerrainScene::SelectTiles(const XMFLOAT4X4& viewProj, const XMFLOAT3& eye, bool cull)
 {
     m_tiles.clear(); m_lodLevelMask=0;
     const Frustum frustum=Frustum::FromViewProj(viewProj);
-    SelectNode(-TerrainSize*.5f,-TerrainSize*.5f,TerrainSize,0,frustum,eye);
+    SelectNode(-TerrainSize*.5f,-TerrainSize*.5f,TerrainSize,0,frustum,eye,cull);
 }
 
-void TerrainScene::SelectNode(float x,float z,float size,uint32_t level,const Frustum& frustum,const XMFLOAT3& eye)
+void TerrainScene::SelectNode(float x,float z,float size,uint32_t level,const Frustum& frustum,const XMFLOAT3& eye,bool cull)
 {
     const AABB bounds{{x,-SkirtDepth,z},{x+size,MaxHeight,z+size}};
-    if(m_frustumCulling && !frustum.Intersects(bounds)) return;
+    if(cull && !frustum.Intersects(bounds)) return;
     const float cx=x+size*.5f,cz=z+size*.5f;
     const float dx=eye.x-cx,dz=eye.z-cz;
     const float distance=std::sqrt(dx*dx+dz*dz);
@@ -286,8 +437,8 @@ void TerrainScene::SelectNode(float x,float z,float size,uint32_t level,const Fr
     if(split)
     {
         const float half=size*.5f;
-        SelectNode(x,z,half,level+1,frustum,eye); SelectNode(x+half,z,half,level+1,frustum,eye);
-        SelectNode(x,z+half,half,level+1,frustum,eye); SelectNode(x+half,z+half,half,level+1,frustum,eye);
+        SelectNode(x,z,half,level+1,frustum,eye,cull); SelectNode(x+half,z,half,level+1,frustum,eye,cull);
+        SelectNode(x,z+half,half,level+1,frustum,eye,cull); SelectNode(x+half,z+half,half,level+1,frustum,eye,cull);
         return;
     }
     m_tiles.push_back({x,z,size,level}); m_lodLevelMask|=(1u<<level);
@@ -298,11 +449,25 @@ void TerrainScene::RecordCommands(ID3D12GraphicsCommandList* cmdList,const XMFLO
                                   D3D12_CPU_DESCRIPTOR_HANDLE outputRtv,D3D12_VIEWPORT viewport,D3D12_RECT scissor)
 {
     const XMMATRIX vp=XMLoadFloat4x4(&view)*XMLoadFloat4x4(&proj); XMFLOAT4X4 viewProj{};
-    XMStoreFloat4x4(&viewProj,vp); SelectTiles(viewProj,eye);
+    XMStoreFloat4x4(&viewProj,vp);
+    // A low sun makes cast shadows clearly visible on the terrain.
+    const XMFLOAT4 sun{.80f,-.35f,.45f,0.f};
+    const XMVECTOR lightDirection=XMVector3Normalize(XMLoadFloat4(&sun));
+    const XMVECTOR center=XMVectorSet(0.f,MaxHeight*.5f,0.f,1.f);
+    const XMVECTOR lightEye=XMVectorSubtract(center,XMVectorScale(lightDirection,600.f));
+    const XMMATRIX lightView=XMMatrixLookAtLH(lightEye,center,XMVectorSet(0.f,1.f,0.f,0.f));
+    const XMMATRIX lightProj=XMMatrixOrthographicLH(800.f,800.f,1.f,1200.f);
     PassConstants cb{}; XMStoreFloat4x4(&cb.ViewProj,XMMatrixTranspose(vp));
-    cb.EyeAndTerrainSize={eye.x,eye.y,eye.z,TerrainSize}; cb.SunDirection={.45f,-1.f,.30f,0.f};
-    cb.HeightAndTexel={MaxHeight,1.f/HeightMapSize,static_cast<float>(m_width),static_cast<float>(m_height)};
+    XMStoreFloat4x4(&cb.LightViewProj,XMMatrixTranspose(lightView*lightProj));
+    cb.EyeAndTerrainSize={eye.x,eye.y,eye.z,TerrainSize}; cb.SunDirection=sun;
+    cb.HeightAndTexel={MaxHeight,1.f/HeightMapSize,1.f/ShadowMapSize,0.f};
     std::memcpy(m_mappedPass,&cb,sizeof(cb));
+    if (m_shadowsEnabled)
+    {
+        SelectTiles(viewProj,eye,false);
+        DrawShadowMap(cmdList);
+    }
+    SelectTiles(viewProj,eye,m_frustumCulling);
     const float clear[4]={.18f,.22f,.33f,1.f}; const auto dsv=m_dsvHeap->GetCPUDescriptorHandleForHeapStart();
     cmdList->RSSetViewports(1,&viewport); cmdList->RSSetScissorRects(1,&scissor);
     cmdList->OMSetRenderTargets(1,&outputRtv,FALSE,&dsv);
@@ -311,13 +476,16 @@ void TerrainScene::RecordCommands(ID3D12GraphicsCommandList* cmdList,const XMFLO
     cmdList->SetGraphicsRootConstantBufferView(0,m_passBuffer->GetGPUVirtualAddress());
     ID3D12DescriptorHeap* heaps[]={m_srvHeap.Get()}; cmdList->SetDescriptorHeaps(1,heaps);
     cmdList->SetGraphicsRootDescriptorTable(2,m_srvHeap->GetGPUDescriptorHandleForHeapStart());
+    auto shadowSrv=m_srvHeap->GetGPUDescriptorHandleForHeapStart(); shadowSrv.ptr+=m_srvStride;
+    cmdList->SetGraphicsRootDescriptorTable(3,shadowSrv);
     cmdList->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     cmdList->IASetVertexBuffers(0,1,&m_vbv); cmdList->IASetIndexBuffer(&m_ibv);
     for(const Tile& tile:m_tiles)
     {
         const float constants[8]={tile.X,tile.Z,tile.Size,static_cast<float>(tile.Level),m_lodColors?1.f:0.f,
-                                  static_cast<float>(MaxLevel),SkirtDepth,0.f};
+                                  static_cast<float>(MaxLevel),SkirtDepth,m_shadowsEnabled?1.f:0.f};
         cmdList->SetGraphicsRoot32BitConstants(1,8,constants,0);
         cmdList->DrawIndexedInstanced(m_indexCount,1,0,0,0);
     }
+    DrawTower(cmdList,false);
 }

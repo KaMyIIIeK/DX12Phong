@@ -576,9 +576,11 @@ void RenderingSystem::DropCage() { if (m_lab6) m_lab6->DropPrisonCage(); }
 void RenderingSystem::ToggleTerrainLod() { if (m_terrain) m_terrain->ToggleAdaptiveLod(); }
 void RenderingSystem::ToggleTerrainFrustumCulling() { if (m_terrain) m_terrain->ToggleFrustumCulling(); }
 void RenderingSystem::ToggleTerrainLodColors() { if (m_terrain) m_terrain->ToggleLodColors(); }
+void RenderingSystem::ToggleTerrainShadows() { if (m_terrain) m_terrain->ToggleShadows(); }
 bool RenderingSystem::TerrainLodEnabled() const { return m_terrain && m_terrain->AdaptiveLodEnabled(); }
 bool RenderingSystem::TerrainFrustumCullingEnabled() const { return m_terrain && m_terrain->FrustumCullingEnabled(); }
 bool RenderingSystem::TerrainLodColorsEnabled() const { return m_terrain && m_terrain->LodColorsEnabled(); }
+bool RenderingSystem::TerrainShadowsEnabled() const { return m_terrain && m_terrain->ShadowsEnabled(); }
 uint32_t RenderingSystem::TerrainVisibleTileCount() const { return m_terrain ? m_terrain->VisibleTileCount() : 0u; }
 uint32_t RenderingSystem::TerrainLodLevelMask() const { return m_terrain ? m_terrain->LodLevelMask() : 0u; }
 void RenderingSystem::ToggleTemporalAA()

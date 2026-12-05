@@ -40,7 +40,7 @@ bool App::Initialize(HINSTANCE instance, int showCommand)
     m_input = std::make_unique<Input>();
     m_input->Reset();
     m_window = std::make_unique<Window>();
-    if (!m_window->Create(this, instance, showCommand, 1280, 720, L"Компьютерная графика — ДЗ 1–4"))
+    if (!m_window->Create(this, instance, showCommand, 1280, 720, L"Компьютерная графика — все лабораторные"))
         return false;
 
     m_secondsPerTick = 1.0 / Qpf();
@@ -72,13 +72,30 @@ int App::Run()
         if (m_exit) break;
 
         const uint64_t now = Qpc();
-        float dt = static_cast<float>((now - m_prevTick) * m_secondsPerTick);
+        const double elapsedSeconds = (now - m_prevTick) * m_secondsPerTick;
         m_prevTick = now;
+        UpdateFrameRate(elapsedSeconds);
+        float dt = static_cast<float>(elapsedSeconds);
         dt = std::min(dt, 0.1f);
         Update(dt);
         if (m_renderer) m_renderer->Draw(dt);
     }
     return static_cast<int>(msg.wParam);
+}
+
+void App::UpdateFrameRate(double elapsedSeconds)
+{
+    m_fpsElapsedSeconds += elapsedSeconds;
+    ++m_fpsFrameCount;
+
+    // A half-second window keeps the value readable without making it sluggish.
+    if (m_fpsElapsedSeconds >= 0.5)
+    {
+        m_framesPerSecond = static_cast<float>(
+            static_cast<double>(m_fpsFrameCount) / m_fpsElapsedSeconds);
+        m_fpsElapsedSeconds = 0.0;
+        m_fpsFrameCount = 0;
+    }
 }
 
 void App::Update(float dt)
@@ -88,7 +105,7 @@ void App::Update(float dt)
     HandleHotkeys();
     UpdateCamera(dt);
     m_renderer->SetCamera(m_camPos, m_yaw, m_pitch);
-    if (m_renderer->GetSceneMode() == RenderingSystem::Lab4) UpdateWindowTitle();
+    UpdateWindowTitle();
 }
 
 void App::HandleHotkeys()
@@ -98,19 +115,73 @@ void App::HandleHotkeys()
     if (JustPressed(m_input->IsKeyDown('3'), m_prev3)) SwitchLab(RenderingSystem::Lab3);
     if (JustPressed(m_input->IsKeyDown('4'), m_prev4)) SwitchLab(RenderingSystem::Lab4);
 
-    if (m_renderer->GetSceneMode() == RenderingSystem::Lab4)
+    if (JustPressed(m_input->IsKeyDown('5'), m_extraKeys[0])) SwitchLab(RenderingSystem::Lab5);
+    if (JustPressed(m_input->IsKeyDown('6'), m_extraKeys[1])) SwitchLab(RenderingSystem::Lab6);
+    if (JustPressed(m_input->IsKeyDown('7'), m_extraKeys[2])) SwitchLab(RenderingSystem::PostFX);
+    if (JustPressed(m_input->IsKeyDown('8'), m_extraKeys[10])) SwitchLab(RenderingSystem::Terrain);
+    if (JustPressed(m_input->IsKeyDown('9'), m_extraKeys[11])) SwitchLab(RenderingSystem::TemporalAA);
+    if (JustPressed(m_input->IsKeyDown('0'), m_extraKeys[15])) SwitchLab(RenderingSystem::Atmosphere);
+    if (JustPressed(m_input->IsKeyDown('P'), m_extraKeys[3])) m_renderer->CyclePostProcessMode();
+    if (JustPressed(m_input->IsKeyDown('G'), m_extraKeys[4])) m_renderer->CycleColorMode();
+    if (JustPressed(m_input->IsKeyDown('H'), m_extraKeys[5]))
+    {
+        if (m_renderer->GetSceneMode() == RenderingSystem::Terrain) m_renderer->ToggleTerrainShadows();
+        else m_renderer->CycleShadowMode();
+    }
+    if (JustPressed(m_input->IsKeyDown('N'), m_extraKeys[6])) m_renderer->ToggleNormalMapping();
+    if (JustPressed(m_input->IsKeyDown('M'), m_extraKeys[7])) m_renderer->ToggleDisplacement();
+    if (JustPressed(m_input->IsKeyDown('T'), m_extraKeys[8])) m_renderer->ToggleUvEffects();
+    if (JustPressed(m_input->IsKeyDown('B'), m_extraKeys[9])) m_renderer->DropCage();
+    if (m_renderer->GetSceneMode() == RenderingSystem::Terrain)
+    {
+        if (JustPressed(m_input->IsKeyDown('L'), m_extraKeys[12])) m_renderer->ToggleTerrainLod();
+        if (JustPressed(m_input->IsKeyDown('V'), m_extraKeys[13])) m_renderer->ToggleTerrainLodColors();
+    }
+    else
+    {
+        m_extraKeys[12] = m_input->IsKeyDown('L');
+        m_extraKeys[13] = m_input->IsKeyDown('V');
+    }
+    if (m_renderer->GetSceneMode() == RenderingSystem::TemporalAA)
+    {
+        if (JustPressed(m_input->IsKeyDown('Y'), m_extraKeys[14])) m_renderer->ToggleTemporalAA();
+        if (JustPressed(m_input->IsKeyDown('V'), m_extraKeys[24])) m_renderer->ToggleMotionVectors();
+        if (JustPressed(m_input->IsKeyDown('C'), m_extraKeys[25])) m_renderer->ToggleHistoryClamp();
+        if (JustPressed(m_input->IsKeyDown('R'), m_extraKeys[26])) m_renderer->ToggleReprojection();
+        if (JustPressed(m_input->IsKeyDown('X'), m_extraKeys[27])) m_renderer->ToggleAnimatedObject();
+    }
+    else m_extraKeys[14] = m_input->IsKeyDown('Y');
+
+    if (m_renderer->GetSceneMode() == RenderingSystem::Atmosphere)
+    {
+        if (JustPressed(m_input->IsKeyDown('C'), m_extraKeys[16])) m_renderer->ToggleAtmospherePreset();
+        if (JustPressed(m_input->IsKeyDown('V'), m_extraKeys[17])) m_renderer->ToggleAerialPerspective();
+        if (JustPressed(m_input->IsKeyDown('J'), m_extraKeys[18])) m_renderer->AdjustAtmosphere(-.2f,0.f,0.f);
+        if (JustPressed(m_input->IsKeyDown('K'), m_extraKeys[19])) m_renderer->AdjustAtmosphere(.2f,0.f,0.f);
+        if (JustPressed(m_input->IsKeyDown('U'), m_extraKeys[20])) m_renderer->AdjustAtmosphere(0.f,-.2f,0.f);
+        if (JustPressed(m_input->IsKeyDown('I'), m_extraKeys[21])) m_renderer->AdjustAtmosphere(0.f,.2f,0.f);
+        if (JustPressed(m_input->IsKeyDown(VK_LEFT), m_extraKeys[22])) m_renderer->AdjustAtmosphere(0.f,0.f,-.15f);
+        if (JustPressed(m_input->IsKeyDown(VK_RIGHT), m_extraKeys[23])) m_renderer->AdjustAtmosphere(0.f,0.f,.15f);
+    }
+
+    if (m_renderer->GetSceneMode() == RenderingSystem::Lab4 ||
+        m_renderer->GetSceneMode() == RenderingSystem::Terrain)
     {
         if (JustPressed(m_input->IsKeyDown('F'), m_prevF))
         {
-            m_renderer->ToggleFrustumCulling();
+            if (m_renderer->GetSceneMode() == RenderingSystem::Lab4) m_renderer->ToggleFrustumCulling();
+            else m_renderer->ToggleTerrainFrustumCulling();
             UpdateWindowTitle();
         }
 
-        if (JustPressed(m_input->IsKeyDown('O'), m_prevO))
+        if (m_renderer->GetSceneMode() == RenderingSystem::Lab4 &&
+            JustPressed(m_input->IsKeyDown('O'), m_prevO))
         {
             m_renderer->ToggleOctreeCulling();
             UpdateWindowTitle();
         }
+        else if (m_renderer->GetSceneMode() != RenderingSystem::Lab4)
+            m_prevO = m_input->IsKeyDown('O');
     }
     else
     {
@@ -199,28 +270,51 @@ void App::UpdateWindowTitle()
     {
     case RenderingSystem::Lab1:
         swprintf_s(title,
-            L"ДЗ №1 — OBJ + MTL + texture + UV animation/tiling");
+            L"ДЗ 1 — текстуры | T: UV-анимация и тайлинг");
         break;
 
     case RenderingSystem::Lab2:
         swprintf_s(title,
-            L"ДЗ №2 — Deferred Rendering | Sponza | Directional + Point + Spot");
+            L"ДЗ 2 — deferred rendering: Sponza и освещение");
         break;
 
     case RenderingSystem::Lab3:
         swprintf_s(title,
-            L"ДЗ №3 — Normal Map + Displacement + Tessellation by distance");
+            L"ДЗ 3 — рельеф | N: normal map %s | M: displacement %s",
+            m_renderer->NormalEnabled() ? L"ВКЛ" : L"ВЫКЛ",
+            m_renderer->DisplacementEnabled() ? L"ВКЛ" : L"ВЫКЛ");
         break;
 
     case RenderingSystem::Lab4:
         swprintf_s(title,
-            L"ДЗ №4 — 2500 объектов | Frustum %s | Octree %s | Visible %u/2500",
-            m_renderer->FrustumCullingEnabled() ? L"ON" : L"OFF",
-            m_renderer->OctreeCullingEnabled() ? L"ON" : L"OFF",
+            L"ДЗ 4 — объекты | F: отсев %s | O: octree %s | видно %u/2500",
+            m_renderer->FrustumCullingEnabled() ? L"ВКЛ" : L"ВЫКЛ",
+            m_renderer->OctreeCullingEnabled() ? L"ВКЛ" : L"ВЫКЛ",
             m_renderer->ScatterVisibleCount());
         break;
     }
 
+    if (m_renderer->GetSceneMode() == RenderingSystem::Lab5)
+        swprintf_s(title, L"ДЗ 5 — тени | H: режим теней %d (0 выкл, 1 PCF, 2 каскады, 3 без PCF)", m_renderer->ShadowMode());
+    if (m_renderer->GetSceneMode() == RenderingSystem::Lab6)
+        swprintf_s(title, L"ДЗ 6 — частицы | B: опустить клетку");
+    if (m_renderer->GetSceneMode() == RenderingSystem::PostFX)
+        swprintf_s(title, L"Постобработка | P: эффект %s | G: цвет %s",
+            m_renderer->PostProcessModeName(), m_renderer->ColorModeName());
+    if (m_renderer->GetSceneMode() == RenderingSystem::Terrain)
+        swprintf_s(title, L"Лаба 1 — ландшафт | L: детализация %s | F: отсев %s | V: цвета LOD %s | H: тени %s | тайлов %u",
+            m_renderer->TerrainLodEnabled()?L"ВКЛ":L"ВЫКЛ",
+            m_renderer->TerrainFrustumCullingEnabled()?L"ВКЛ":L"ВЫКЛ",
+            m_renderer->TerrainLodColorsEnabled()?L"ВКЛ":L"ВЫКЛ",
+            m_renderer->TerrainShadowsEnabled()?L"ВКЛ":L"ВЫКЛ",
+            m_renderer->TerrainVisibleTileCount());
+    if (m_renderer->GetSceneMode() == RenderingSystem::TemporalAA)
+        swprintf_s(title, L"Лаба 2 — TAA | Y: сглаживание %s | V: векторы %s | C: защита истории %s | R: перепроекция %s | X: движение куба | FPS %.1f",
+            m_renderer->TemporalAAEnabled()?L"ВКЛ":L"ВЫКЛ",m_renderer->MotionVectorsVisible()?L"ВКЛ":L"ВЫКЛ",
+            m_renderer->HistoryClampEnabled()?L"ВКЛ":L"ВЫКЛ",m_renderer->ReprojectionEnabled()?L"ВКЛ":L"ВЫКЛ",m_framesPerSecond);
+    if (m_renderer->GetSceneMode() == RenderingSystem::Atmosphere)
+        swprintf_s(title,L"Лаба 3 — атмосфера | C: воздух %s | V: дымка %s | J/K: Рэлея -/+ | U/I: Ми -/+ | стрелки: солнце",
+            m_renderer->DirtyAtmosphere()?L"грязный":L"чистый",m_renderer->AerialPerspectiveEnabled()?L"ВКЛ":L"ВЫКЛ");
     m_window->SetTitle(title);
 }
 

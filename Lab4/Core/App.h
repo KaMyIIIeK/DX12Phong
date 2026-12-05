@@ -27,6 +27,7 @@ public:
 
 private:
     void Update(float dt);
+    void UpdateFrameRate(double elapsedSeconds);
     void UpdateCamera(float dt);
     void HandleHotkeys();
     void ApplyCameraPreset(int lab);
@@ -41,6 +42,9 @@ private:
     bool m_exit = false;
     uint64_t m_prevTick = 0;
     double m_secondsPerTick = 0.0;
+    double m_fpsElapsedSeconds = 0.0;
+    uint32_t m_fpsFrameCount = 0;
+    float m_framesPerSecond = 0.0f;
     DirectX::XMFLOAT3 m_camPos{0.f, 0.f, -6.f};
     float m_yaw = 0.f;
     float m_pitch = 0.f;
@@ -48,5 +52,6 @@ private:
     bool m_mouseLook = false;
 
     bool m_prev1 = false, m_prev2 = false, m_prev3 = false, m_prev4 = false;
+    bool m_extraKeys[28]{};
     bool m_prevF = false, m_prevO = false;
 };

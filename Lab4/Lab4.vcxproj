@@ -113,5 +113,32 @@
     <None Include="Models\Lab4\Cottage_FREE.obj" />
     <None Include="Models\Lab4\Cottage_FREE.mtl" />
   </ItemGroup>
+
+  <ItemGroup>
+    <ClCompile Include="Rendering\ShadowMap.cpp" />
+    <ClInclude Include="Rendering\ShadowMap.h" />
+    <ClCompile Include="Rendering\ParticleScene.cpp" />
+    <ClInclude Include="Rendering\ParticleScene.h" />
+    <ClCompile Include="Rendering\SceneRenderTarget.cpp" />
+    <ClInclude Include="Rendering\SceneRenderTarget.h" />
+    <ClCompile Include="Rendering\PostProcessPass.cpp" />
+    <ClCompile Include="Rendering\TerrainScene.cpp" />
+    <ClCompile Include="Rendering\TemporalAAPass.cpp" />
+    <ClInclude Include="Rendering\PostProcessPass.h" />
+    <ClInclude Include="Rendering\TerrainScene.h" />
+    <ClInclude Include="Rendering\TemporalAAPass.h" />
+    <ClInclude Include="Rendering\ShadowedScene.h" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="Shaders\HalftonePost.hlsl" />
+    <None Include="Shaders\OutlinePost.hlsl" />
+    <None Include="Shaders\ParticleScene.hlsl" />
+    <None Include="Shaders\PostProcessCommon.hlsl" />
+    <None Include="Shaders\PostProcessComposite.hlsl" />
+    <None Include="Shaders\ShadowCommon.hlsl" />
+    <None Include="Shaders\TerrainScene.hlsl" />
+    <None Include="Shaders\TemporalAA.hlsl" />
+    <None Include="Meshes\**\*.obj;Meshes\**\*.mtl;Meshes\**\*.tga;Meshes\**\*.png" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
 </Project>

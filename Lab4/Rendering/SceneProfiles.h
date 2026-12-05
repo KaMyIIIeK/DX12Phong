@@ -49,11 +49,11 @@ namespace scene_profiles
         o.MeshPath = "Models/Lab1/Cottage/Cottage_FREE.obj";
         o.DiffuseOverridePath =
             "Models/Lab1/Cottage/Cottage_Clean_Base_Color.png";
-        o.SceneScale = 1.35f;
+        o.AutoFitSize = 6.f;
         o.AmbientColor = {0.20f, 0.20f, 0.22f};
         o.ClearColor = {0.035f, 0.045f, 0.065f};
         o.SkyTopColor = {0.10f, 0.16f, 0.28f};
-        o.UvTiling = { 1.0f, 1.0f };
+        o.UvTiling = { 1.55f, 1.55f };
         o.UvScrollRate = {0.10f, 0.04f};
         o.Lights = {
             Directional({0.35f, -1.f, 0.25f}, {1.f, 1.f, 1.f}, 1.5f)
@@ -64,10 +64,10 @@ namespace scene_profiles
     inline DeferredScene::SceneOptions Lab2Sponza()
     {
         DeferredScene::SceneOptions o{};
-        // Sponza is loaded from the directory specified by CG_ASSET_ROOT.
-        o.MeshPath = "Sponza.obj";
-        o.AutoFitSize = 28.f;
-        o.EnableNormalMapping = false; // HW2 does not require it; saves several GB of VRAM with the 4K pack.
+        // The compact reference Sponza is bundled for reproducible standalone loading.
+        o.MeshPath = "Meshes/sponza/sponza.obj";
+        o.SceneScale = 0.008f;
+        o.EnableNormalMapping = false; // HW2 demonstrates lighting independently of normal mapping.
         o.AmbientColor = {0.055f, 0.060f, 0.070f};
         o.ClearColor = {0.025f, 0.035f, 0.055f};
         o.SkyTopColor = {0.12f, 0.20f, 0.34f};
@@ -100,11 +100,11 @@ namespace scene_profiles
         o.TessFarFactor = 1.f;
         o.TessNearDistance = 2.5f;
         o.TessFarDistance = 12.f;
-        o.AmbientColor = {0.14f, 0.14f, 0.15f};
+        o.AmbientColor = {0.26f, 0.26f, 0.28f};
         o.ClearColor = {0.028f, 0.032f, 0.045f};
         o.SkyTopColor = {0.10f, 0.14f, 0.23f};
         o.Lights = {
-            Directional({0.45f, -0.8f, 0.25f}, {1.f, 0.90f, 0.78f}, 2.0f)
+            Directional({0.45f, -0.8f, 0.25f}, {1.f, 0.90f, 0.78f}, 3.2f)
         };
         return o;
     }
@@ -113,10 +113,16 @@ namespace scene_profiles
     {
         switch (lab)
         {
-        case 0: return {{0.f, 0.2f, -6.5f}, 0.f, 0.f, 4.5f, 0.05f, 250.f};
-        case 1: return {{0.f, 2.0f, -22.f}, 0.f, -0.02f, 9.0f, 0.05f, 800.f};
+        case 0: return {{0.f, 1.0f, -11.f}, 0.f, -0.08f, 4.5f, 0.05f, 250.f};
+        case 1: return {{-6.5f, 1.7f, -3.5f}, 0.92f, -0.05f, 7.f, 0.05f, 100.f};
         case 2: return {{0.f, 0.5f, -7.5f}, 0.f, -0.03f, 4.5f, 0.05f, 300.f};
+        case 4: return {{-6.5f, 1.7f, -3.5f}, 0.92f, -0.05f, 7.f, 0.05f, 100.f};
+        case 5: return {{19.1f, 18.f, 40.3f}, -2.70f, -0.20f, 22.f, 0.05f, 180.f};
+        case 6: return CameraForLab(4);
         case 3: return {{-520.f, 170.f, -620.f}, 0.70f, -0.17f, 70.f, 0.10f, 5000.f};
+        case 7: return {{0.f, 105.f, -205.f}, 0.f, -0.30f, 55.f, 0.20f, 1400.f};
+        case 8: return CameraForLab(4);
+        case 9: return {{0.f, 105.f, -205.f}, 0.f, 0.03f, 55.f, 0.20f, 1400.f};
         default: return {};
         }
     }

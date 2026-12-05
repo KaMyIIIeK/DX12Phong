@@ -7,11 +7,12 @@
 class GBuffer
 {
 public:
-    static constexpr uint32_t TargetCount = 2;
-    static constexpr uint32_t SrvCount = TargetCount + 1;
+    static constexpr uint32_t TargetCount = 3;
+    static constexpr uint32_t SrvCount = 3; // albedo, normal, depth; velocity has its own SRV
 
     bool Initialize(ID3D12Device* device, uint32_t width, uint32_t height);
     void Shutdown();
+    void WriteSrvs(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE handle) const;
     void Resize(ID3D12Device* device, uint32_t width, uint32_t height);
 
     void TransitionToWrite(ID3D12GraphicsCommandList* cmdList);
@@ -30,6 +31,9 @@ public:
         h.ptr += m_dsvDescriptorSize;
         return h;
     }
+    ID3D12Resource* GetDepthResource() const { return m_depthStencil.Get(); }
+    ID3D12Resource* GetVelocityResource() const { return m_targets[2].Get(); }
+    DXGI_FORMAT GetVelocityFormat() const { return DXGI_FORMAT_R16G16_FLOAT; }
 
     DXGI_FORMAT GetAlbedoSpecFormat() const { return DXGI_FORMAT_R8G8B8A8_UNORM; }
     DXGI_FORMAT GetNormalFormat() const { return DXGI_FORMAT_R16G16B16A16_FLOAT; }

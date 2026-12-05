@@ -52,7 +52,7 @@ void ScatterScene::RecordCommands(ID3D12GraphicsCommandList* cmdList,
 
     const auto dsv = m_dsvHeap->GetCPUDescriptorHandleForHeapStart();
     cmdList->OMSetRenderTargets(1, &backBufferRtv, FALSE, &dsv);
-    const float clear[4] = {0.06f, 0.09f, 0.12f, 1.f};
+    const float clear[4] = {0.18f, 0.22f, 0.33f, 1.f};
     cmdList->ClearRenderTargetView(backBufferRtv, clear, 0, nullptr);
     cmdList->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
     cmdList->RSSetViewports(1, &viewport);

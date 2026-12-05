@@ -1,6 +1,10 @@
 #include "RenderingSystem.h"
 #include "DeferredScene.h"
 #include "ScatterScene.h"
+#include "ParticleScene.h"
+#include "SceneRenderTarget.h"
+#include "TerrainScene.h"
+#include "TemporalAAPass.h"
 #include "SceneProfiles.h"
 #include "Dx12Helpers.h"
 #include "AssetPath.h"
@@ -69,10 +73,25 @@ namespace
         }
         return true;
     }
+
+    float Halton(uint32_t index, uint32_t base)
+    {
+        float result = 0.f, fraction = 1.f;
+        while (index > 0)
+        {
+            fraction /= static_cast<float>(base);
+            result += fraction * static_cast<float>(index % base);
+            index /= base;
+        }
+        return result;
+    }
 }
 
 RenderingSystem::RenderingSystem() = default;
-RenderingSystem::~RenderingSystem() { Shutdown(); }
+RenderingSystem::~RenderingSystem()
+{
+    Shutdown();
+}
 
 bool RenderingSystem::Initialize(HWND hwnd, uint32_t width, uint32_t height)
 {
@@ -97,9 +116,13 @@ bool RenderingSystem::Initialize(HWND hwnd, uint32_t width, uint32_t height)
     SetCamera({0.f, 0.f, -6.f}, 0.f, 0.f);
     UpdateProjectionMatrix();
 
-    if (!InitDeferred(m_device.Get(), m_cmdQueue.Get(), BackBufferFormat, m_width, m_height, m_lab1, scene_profiles::Lab1()))
-        return false;
+    m_sceneColor = std::make_unique<SceneRenderTarget>();
+    if (!m_sceneColor->Initialize(m_device.Get(), m_width, m_height, SceneColorFormat)) return false;
+    m_postProcess = std::make_unique<PostProcessPass>();
+    if (!m_postProcess->Initialize(m_device.Get(), BackBufferFormat, m_width, m_height)) return false;
 
+    if (!InitDeferred(m_device.Get(), m_cmdQueue.Get(), SceneColorFormat, m_width, m_height, m_lab1, scene_profiles::Lab1()))
+        return false;
     m_sceneMode = Lab1;
     SyncDeferredSceneCameras();
     m_initialized = true;
@@ -116,6 +139,12 @@ void RenderingSystem::Shutdown()
     if (m_lab3) { m_lab3->Shutdown(); m_lab3.reset(); }
     if (m_lab4) { m_lab4->Shutdown(); m_lab4.reset(); }
 
+    if (m_lab5) { m_lab5->Shutdown(); m_lab5.reset(); }
+    if (m_lab6) { m_lab6->Shutdown(); m_lab6.reset(); }
+    if (m_terrain) { m_terrain->Shutdown(); m_terrain.reset(); }
+    if (m_temporalAA) { m_temporalAA->Shutdown(); m_temporalAA.reset(); }
+    if (m_postProcess) { m_postProcess->Shutdown(); m_postProcess.reset(); }
+    if (m_sceneColor) { m_sceneColor->Shutdown(); m_sceneColor.reset(); }
     for (auto& b : m_backBuffers) b.Reset();
     m_rtvHeap.Reset();
     m_swapChain.Reset();
@@ -133,10 +162,29 @@ void RenderingSystem::Shutdown()
 void RenderingSystem::Draw(float dt)
 {
     if (!m_initialized || !m_width || !m_height) return;
+    XMFLOAT4X4 renderProj = m_proj;
+    XMFLOAT2 jitterPixels{0.f, 0.f};
+    if (m_sceneMode == TemporalAA && m_taaEnabled)
+    {
+        const uint32_t sample = (m_taaJitterIndex++ % 8u) + 1u;
+        jitterPixels = {Halton(sample, 2u) - .5f, Halton(sample, 3u) - .5f};
+        renderProj._31 += jitterPixels.x * 2.f / static_cast<float>(m_width);
+        renderProj._32 -= jitterPixels.y * 2.f / static_cast<float>(m_height);
+    }
     BeginFrame();
-    const auto rtv = CurrentBackBufferRTV();
+    m_sceneColor->TransitionToRenderTarget(m_cmdList.Get());
+    const auto rtv = m_sceneColor->GetRtv();
 
-    if (m_sceneMode == Lab4)
+    if (m_sceneMode == Terrain || m_sceneMode == Atmosphere)
+    {
+        m_terrain->SetAtmosphereMode(m_sceneMode == Atmosphere);
+        m_terrain->RecordCommands(m_cmdList.Get(), m_view, renderProj, m_eye, rtv, m_viewport, m_scissor);
+    }
+    else if (m_sceneMode == Lab6)
+    {
+        m_lab6->RecordCommands(m_cmdList.Get(), m_view, m_proj, rtv, m_viewport, m_scissor, dt);
+    }
+    else if (m_sceneMode == Lab4)
     {
         m_lab4->RecordCommands(m_cmdList.Get(), m_view, m_proj, m_eye, rtv, m_viewport, m_scissor);
     }
@@ -146,10 +194,13 @@ void RenderingSystem::Draw(float dt)
         if (m_sceneMode == Lab1) scene = m_lab1.get();
         else if (m_sceneMode == Lab2) scene = m_lab2.get();
         else if (m_sceneMode == Lab3) scene = m_lab3.get();
+        else if (m_sceneMode == Lab5 || m_sceneMode == PostFX || m_sceneMode == TemporalAA) scene = m_lab5.get();
 
         if (scene)
         {
-            scene->SetCamera(m_view, m_proj, m_eye);
+            scene->SetTemporalMode(m_sceneMode == TemporalAA);
+            scene->SetUnjitteredProjection(m_proj);
+            scene->SetCamera(m_view, renderProj, m_eye);
             scene->RecordCommands(m_cmdList.Get(), rtv, m_viewport, m_scissor, dt);
         }
         else
@@ -160,6 +211,17 @@ void RenderingSystem::Draw(float dt)
         }
     }
 
+    m_sceneColor->TransitionToPixelShaderResource(m_cmdList.Get());
+    SceneRenderTarget* displayTarget = m_sceneColor.get();
+    if (m_sceneMode == TemporalAA && m_temporalAA && m_lab5)
+    {
+        m_lab5->PrepareDepthForSampling(m_cmdList.Get());
+        displayTarget = m_temporalAA->RecordCommands(m_cmdList.Get(), m_sceneColor->GetResource(),
+            m_lab5->GetDepthResource(), m_lab5->GetVelocityResource(),
+            jitterPixels, m_viewport, m_scissor, m_taaEnabled, m_showMotion, m_clampHistory, m_reproject);
+    }
+    m_postProcess->RecordCommands(m_cmdList.Get(), CurrentBackBufferRTV(), m_viewport, m_scissor,
+        displayTarget->GetSrvHeap(), displayTarget->GetSrv(), {m_effect, m_color});
     EndFrame();
 }
 
@@ -182,15 +244,27 @@ void RenderingSystem::OnResize(uint32_t width, uint32_t height)
     if (m_lab2) m_lab2->OnResize(m_device.Get(), width, height);
     if (m_lab3) m_lab3->OnResize(m_device.Get(), width, height);
     if (m_lab4) m_lab4->OnResize(m_device.Get(), width, height);
+    if (m_lab5) m_lab5->OnResize(m_device.Get(), width, height);
+    if (m_lab6) m_lab6->OnResize(m_device.Get(), width, height);
+    if (m_terrain) m_terrain->OnResize(m_device.Get(), width, height);
+    if (m_temporalAA) m_temporalAA->OnResize(m_device.Get(), width, height);
+    m_sceneColor->Resize(m_device.Get(), width, height);
+    m_postProcess->OnResize(width, height);
 }
 
 void RenderingSystem::SetCamera(const XMFLOAT3& eye, float yaw, float pitch)
 {
+    const XMFLOAT3 oldEye=m_eye;
+    const XMFLOAT4X4 oldView=m_view;
     m_eye = eye;
     const float sy = std::sin(yaw), cy = std::cos(yaw);
     const float sp = std::sin(pitch), cp = std::cos(pitch);
     const XMVECTOR forward = XMVector3Normalize(XMVectorSet(sy * cp, sp, cy * cp, 0.f));
     XMStoreFloat4x4(&m_view, XMMatrixLookToLH(XMLoadFloat3(&eye), forward, XMVectorSet(0.f, 1.f, 0.f, 0.f)));
+    const float dx=eye.x-oldEye.x,dy=eye.y-oldEye.y,dz=eye.z-oldEye.z;
+    const float directionDot=oldView._13*m_view._13+oldView._23*m_view._23+oldView._33*m_view._33;
+    if (m_temporalAA && m_sceneMode==TemporalAA && (dx*dx+dy*dy+dz*dz>9.f || directionDot<.8f))
+        m_temporalAA->ResetHistory();
     SyncDeferredSceneCameras();
 }
 
@@ -208,7 +282,10 @@ bool RenderingSystem::SetSceneMode(int mode, std::string* error)
     if (mode == Lab2 && !EnsureLab2(error)) return false;
     if (mode == Lab3 && !EnsureLab3(error)) return false;
     if (mode == Lab4 && !EnsureLab4(error)) return false;
+    if (mode >= Lab5 && !EnsureExtra(mode, error)) return false;
+    if (m_temporalAA && mode != m_sceneMode) m_temporalAA->ResetHistory();
     m_sceneMode = mode;
+    if (mode == TemporalAA) m_taaJitterIndex = 0;
     SyncDeferredSceneCameras();
     return true;
 }
@@ -224,7 +301,7 @@ bool RenderingSystem::EnsureLab2(std::string* error)
     }
     try
     {
-        if (!InitDeferred(m_device.Get(), m_cmdQueue.Get(), BackBufferFormat, m_width, m_height,
+        if (!InitDeferred(m_device.Get(), m_cmdQueue.Get(), SceneColorFormat, m_width, m_height,
                           m_lab2, scene_profiles::Lab2Sponza()))
         {
             if (error) *error = "Не удалось загрузить Sponza.obj / Sponza.mtl.";
@@ -261,12 +338,13 @@ bool RenderingSystem::EnsureLab3(std::string* error)
             return false;
         }
         options.MeshPath = mesh;
-        if (!InitDeferred(m_device.Get(), m_cmdQueue.Get(), BackBufferFormat, m_width, m_height, m_lab3, options))
+        if (!InitDeferred(m_device.Get(), m_cmdQueue.Get(), SceneColorFormat, m_width, m_height, m_lab3, options))
         {
             if (error) *error = "Не удалось инициализировать ДЗ №3 (CavePlatform1).";
             return false;
         }
         m_lab3->SetCamera(m_view, m_proj, m_eye);
+        m_lab3->SetRenderMode((m_normalEnabled?1:0)|(m_displacementEnabled?2:0));
         return true;
     }
     catch (const std::exception& ex)
@@ -293,7 +371,7 @@ bool RenderingSystem::EnsureLab4(std::string* error)
     try
     {
         m_lab4 = std::make_unique<ScatterScene>();
-        if (!m_lab4->Initialize(m_device.Get(), m_cmdQueue.Get(), BackBufferFormat, m_width, m_height, mesh))
+        if (!m_lab4->Initialize(m_device.Get(), m_cmdQueue.Get(), SceneColorFormat, m_width, m_height, mesh))
         {
             if (error) *error = "Не удалось инициализировать ДЗ №4 (Cottage_FREE).";
             m_lab4.reset();
@@ -378,6 +456,7 @@ void RenderingSystem::SyncDeferredSceneCameras()
     if (m_lab1) m_lab1->SetCamera(m_view, m_proj, m_eye);
     if (m_lab2) m_lab2->SetCamera(m_view, m_proj, m_eye);
     if (m_lab3) m_lab3->SetCamera(m_view, m_proj, m_eye);
+    if (m_lab5) m_lab5->SetCamera(m_view, m_proj, m_eye);
 }
 
 bool RenderingSystem::CreateDevice()
@@ -450,3 +529,78 @@ ComPtr<ID3D12Resource>& RenderingSystem::CurrentBackBuffer()
 {
     return m_backBuffers[m_backBufferIndex];
 }
+
+bool RenderingSystem::EnsureExtra(int mode, std::string* error)
+{
+    try
+    {
+        if ((mode == Terrain || mode == Atmosphere) && !m_terrain)
+        {
+            auto scene = std::make_unique<TerrainScene>();
+            if (!scene->Initialize(m_device.Get(), m_cmdQueue.Get(), SceneColorFormat, m_width, m_height))
+                throw std::runtime_error("Terrain scene initialization failed");
+            m_terrain = std::move(scene);
+        }
+        if (mode == Lab6 && !m_lab6)
+        {
+            auto scene = std::make_unique<ParticleScene>();
+            if (!scene->Initialize(m_device.Get(), m_cmdQueue.Get(), SceneColorFormat, m_width, m_height))
+                throw std::runtime_error("Particle scene initialization failed");
+            m_lab6 = std::move(scene);
+        }
+        if ((mode == Lab5 || mode == PostFX || mode == TemporalAA) && !m_lab5)
+        {
+            auto options = scene_profiles::Lab2Sponza();
+            options.AutoFitSize = 0.f;
+            options.SceneScale = 0.008f;
+            options.EnableShadows = true;
+            options.AmbientColor = {0.10f, 0.10f, 0.12f};
+            if (!InitDeferred(m_device.Get(), m_cmdQueue.Get(), SceneColorFormat, m_width, m_height, m_lab5, options))
+                throw std::runtime_error("Shadow scene initialization failed");
+            m_lab5->SetShadowMode(m_shadowMode);
+        }
+        if (mode == TemporalAA && !m_temporalAA)
+        {
+            auto pass = std::make_unique<TemporalAAPass>();
+            if (!pass->Initialize(m_device.Get(), SceneColorFormat, m_width, m_height))
+                throw std::runtime_error("Temporal AA initialization failed");
+            m_temporalAA = std::move(pass);
+        }
+        return true;
+    }
+    catch (const std::exception& ex) { if (error) *error = ex.what(); return false; }
+}
+void RenderingSystem::CyclePostProcessMode() { m_effect = static_cast<PostProcessPass::EffectMode>((static_cast<int>(m_effect)+1)%4); }
+void RenderingSystem::CycleColorMode() { m_color = static_cast<PostProcessPass::ColorMode>((static_cast<int>(m_color)+1)%4); }
+const wchar_t* RenderingSystem::PostProcessModeName() const { return PostProcessPass::EffectModeName(m_effect); }
+const wchar_t* RenderingSystem::ColorModeName() const { return PostProcessPass::ColorModeName(m_color); }
+void RenderingSystem::CycleShadowMode() { m_shadowMode = (m_shadowMode + 1)%4; if (m_lab5) m_lab5->SetShadowMode(m_shadowMode); }
+void RenderingSystem::ToggleNormalMapping() { m_normalEnabled = !m_normalEnabled; if (m_lab3) m_lab3->SetRenderMode((m_normalEnabled?1:0)|(m_displacementEnabled?2:0)); }
+void RenderingSystem::ToggleDisplacement() { m_displacementEnabled = !m_displacementEnabled; if (m_lab3) m_lab3->SetRenderMode((m_normalEnabled?1:0)|(m_displacementEnabled?2:0)); }
+void RenderingSystem::ToggleUvEffects() { if (m_lab1) m_lab1->SetUvEffectsEnabled(!m_lab1->UvEffectsEnabled()); }
+void RenderingSystem::DropCage() { if (m_lab6) m_lab6->DropPrisonCage(); }
+void RenderingSystem::ToggleTerrainLod() { if (m_terrain) m_terrain->ToggleAdaptiveLod(); }
+void RenderingSystem::ToggleTerrainFrustumCulling() { if (m_terrain) m_terrain->ToggleFrustumCulling(); }
+void RenderingSystem::ToggleTerrainLodColors() { if (m_terrain) m_terrain->ToggleLodColors(); }
+void RenderingSystem::ToggleTerrainShadows() { if (m_terrain) m_terrain->ToggleShadows(); }
+bool RenderingSystem::TerrainLodEnabled() const { return m_terrain && m_terrain->AdaptiveLodEnabled(); }
+bool RenderingSystem::TerrainFrustumCullingEnabled() const { return m_terrain && m_terrain->FrustumCullingEnabled(); }
+bool RenderingSystem::TerrainLodColorsEnabled() const { return m_terrain && m_terrain->LodColorsEnabled(); }
+bool RenderingSystem::TerrainShadowsEnabled() const { return m_terrain && m_terrain->ShadowsEnabled(); }
+uint32_t RenderingSystem::TerrainVisibleTileCount() const { return m_terrain ? m_terrain->VisibleTileCount() : 0u; }
+uint32_t RenderingSystem::TerrainLodLevelMask() const { return m_terrain ? m_terrain->LodLevelMask() : 0u; }
+void RenderingSystem::ToggleTemporalAA()
+{
+    m_taaEnabled = !m_taaEnabled; m_taaJitterIndex = 0;
+    if (m_temporalAA) m_temporalAA->ResetHistory();
+}
+uint32_t RenderingSystem::TemporalAAFrames() const { return m_temporalAA ? m_temporalAA->AccumulatedFrames() : 0u; }
+void RenderingSystem::ToggleMotionVectors() { m_showMotion=!m_showMotion; if(m_temporalAA) m_temporalAA->ResetHistory(); }
+void RenderingSystem::ToggleHistoryClamp() { m_clampHistory=!m_clampHistory; if(m_temporalAA) m_temporalAA->ResetHistory(); }
+void RenderingSystem::ToggleReprojection() { m_reproject=!m_reproject; if(m_temporalAA) m_temporalAA->ResetHistory(); }
+void RenderingSystem::ToggleAnimatedObject() { if(m_lab5) m_lab5->ToggleAnimatedObject(); }
+void RenderingSystem::ToggleAerialPerspective() { if (m_terrain) m_terrain->ToggleAerialPerspective(); }
+void RenderingSystem::ToggleAtmospherePreset() { if (m_terrain) m_terrain->ToggleAtmospherePreset(); }
+void RenderingSystem::AdjustAtmosphere(float r,float m,float yaw) { if (m_terrain) m_terrain->AdjustAtmosphere(r,m,yaw); }
+bool RenderingSystem::AerialPerspectiveEnabled() const { return m_terrain && m_terrain->AerialPerspectiveEnabled(); }
+bool RenderingSystem::DirtyAtmosphere() const { return m_terrain && m_terrain->DirtyAtmosphere(); }

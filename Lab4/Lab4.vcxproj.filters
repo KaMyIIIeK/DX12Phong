@@ -54,4 +54,27 @@
     <None Include="Models\Lab4\Cottage_FREE.obj"><Filter>Models</Filter></None>
     <None Include="Models\Lab4\Cottage_FREE.mtl"><Filter>Models</Filter></None>
   </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="Rendering\ShadowMap.cpp"><Filter>Rendering</Filter></ClCompile>
+    <ClCompile Include="Rendering\ParticleScene.cpp"><Filter>Rendering</Filter></ClCompile>
+    <ClCompile Include="Rendering\SceneRenderTarget.cpp"><Filter>Rendering</Filter></ClCompile>
+    <ClCompile Include="Rendering\PostProcessPass.cpp"><Filter>Rendering</Filter></ClCompile>
+    <ClCompile Include="Rendering\TerrainScene.cpp"><Filter>Rendering</Filter></ClCompile>
+    <ClCompile Include="Rendering\TemporalAAPass.cpp"><Filter>Rendering</Filter></ClCompile>
+    <ClInclude Include="Rendering\ShadowMap.h"><Filter>Rendering</Filter></ClInclude>
+    <ClInclude Include="Rendering\ParticleScene.h"><Filter>Rendering</Filter></ClInclude>
+    <ClInclude Include="Rendering\SceneRenderTarget.h"><Filter>Rendering</Filter></ClInclude>
+    <ClInclude Include="Rendering\PostProcessPass.h"><Filter>Rendering</Filter></ClInclude>
+    <ClInclude Include="Rendering\ShadowedScene.h"><Filter>Rendering</Filter></ClInclude>
+    <ClInclude Include="Rendering\TerrainScene.h"><Filter>Rendering</Filter></ClInclude>
+    <ClInclude Include="Rendering\TemporalAAPass.h"><Filter>Rendering</Filter></ClInclude>
+    <None Include="Shaders\HalftonePost.hlsl"><Filter>Shaders</Filter></None>
+    <None Include="Shaders\OutlinePost.hlsl"><Filter>Shaders</Filter></None>
+    <None Include="Shaders\ParticleScene.hlsl"><Filter>Shaders</Filter></None>
+    <None Include="Shaders\PostProcessCommon.hlsl"><Filter>Shaders</Filter></None>
+    <None Include="Shaders\PostProcessComposite.hlsl"><Filter>Shaders</Filter></None>
+    <None Include="Shaders\ShadowCommon.hlsl"><Filter>Shaders</Filter></None>
+    <None Include="Shaders\TerrainScene.hlsl"><Filter>Shaders</Filter></None>
+    <None Include="Shaders\TemporalAA.hlsl"><Filter>Shaders</Filter></None>
+  </ItemGroup>
 </Project>

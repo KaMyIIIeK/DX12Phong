@@ -10,15 +10,21 @@
 #include <cstdint>
 #include <memory>
 #include <string>
+#include "PostProcessPass.h"
 
 class DeferredScene;
 class ScatterScene;
+class ParticleScene;
+class SceneRenderTarget;
+class TerrainScene;
+class TemporalAAPass;
 
 class RenderingSystem
 {
 public:
-    enum SceneMode : int { Lab1 = 0, Lab2 = 1, Lab3 = 2, Lab4 = 3 };
-    static constexpr int SceneModeCount = 4;
+    enum SceneMode : int { Lab1 = 0, Lab2 = 1, Lab3 = 2, Lab4 = 3, Lab5 = 4, Lab6 = 5,
+                           PostFX = 6, Terrain = 7, TemporalAA = 8, Atmosphere = 9 };
+    static constexpr int SceneModeCount = 10;
 
     RenderingSystem();
     ~RenderingSystem();
@@ -35,11 +41,48 @@ public:
     int GetSceneMode() const { return m_sceneMode; }
 
 
+    void CyclePostProcessMode();
+    void CycleColorMode();
+    void CycleShadowMode();
+    void ToggleNormalMapping();
+    void ToggleDisplacement();
+    void ToggleUvEffects();
+    void DropCage();
+    const wchar_t* PostProcessModeName() const;
+    const wchar_t* ColorModeName() const;
+    int ShadowMode() const { return m_shadowMode; }
+    bool NormalEnabled() const { return m_normalEnabled; }
+    bool DisplacementEnabled() const { return m_displacementEnabled; }
     void ToggleFrustumCulling();
     void ToggleOctreeCulling();
     bool FrustumCullingEnabled() const;
     bool OctreeCullingEnabled() const;
     uint32_t ScatterVisibleCount() const;
+    void ToggleTerrainLod();
+    void ToggleTerrainFrustumCulling();
+    void ToggleTerrainLodColors();
+    void ToggleTerrainShadows();
+    bool TerrainLodEnabled() const;
+    bool TerrainFrustumCullingEnabled() const;
+    bool TerrainLodColorsEnabled() const;
+    bool TerrainShadowsEnabled() const;
+    uint32_t TerrainVisibleTileCount() const;
+    uint32_t TerrainLodLevelMask() const;
+    void ToggleTemporalAA();
+    bool TemporalAAEnabled() const { return m_taaEnabled; }
+    uint32_t TemporalAAFrames() const;
+    void ToggleMotionVectors();
+    void ToggleHistoryClamp();
+    void ToggleReprojection();
+    void ToggleAnimatedObject();
+    bool MotionVectorsVisible() const { return m_showMotion; }
+    bool HistoryClampEnabled() const { return m_clampHistory; }
+    bool ReprojectionEnabled() const { return m_reproject; }
+    void ToggleAerialPerspective();
+    void ToggleAtmospherePreset();
+    void AdjustAtmosphere(float rayleigh, float mie, float sunYaw);
+    bool AerialPerspectiveEnabled() const;
+    bool DirtyAtmosphere() const;
 
 private:
     bool CreateDevice();
@@ -48,6 +91,7 @@ private:
     bool EnsureLab2(std::string* error);
     bool EnsureLab3(std::string* error);
     bool EnsureLab4(std::string* error);
+    bool EnsureExtra(int mode, std::string* error);
     void BeginFrame();
     void EndFrame();
     void FlushGpu();
@@ -93,4 +137,18 @@ private:
     std::unique_ptr<DeferredScene> m_lab2;
     std::unique_ptr<DeferredScene> m_lab3;
     std::unique_ptr<ScatterScene> m_lab4;
+    std::unique_ptr<DeferredScene> m_lab5;
+    std::unique_ptr<ParticleScene> m_lab6;
+    std::unique_ptr<TerrainScene> m_terrain;
+    std::unique_ptr<TemporalAAPass> m_temporalAA;
+    std::unique_ptr<SceneRenderTarget> m_sceneColor;
+    std::unique_ptr<PostProcessPass> m_postProcess;
+    static constexpr DXGI_FORMAT SceneColorFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
+    PostProcessPass::EffectMode m_effect = PostProcessPass::EffectMode::Nothing;
+    PostProcessPass::ColorMode m_color = PostProcessPass::ColorMode::HdrGamma;
+    int m_shadowMode = 1;
+    bool m_normalEnabled = true, m_displacementEnabled = true;
+    bool m_taaEnabled = true;
+    bool m_showMotion=false, m_clampHistory=true, m_reproject=true;
+    uint32_t m_taaJitterIndex = 0;
 };

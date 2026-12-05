@@ -134,6 +134,7 @@ void GBuffer::BindForGeometryPass(ID3D12GraphicsCommandList* cmdList)
     cmdList->OMSetRenderTargets(TargetCount, rtvs, FALSE, &dsv);
     cmdList->ClearRenderTargetView(rtvs[0], clearAlbedo, 0, nullptr);
     cmdList->ClearRenderTargetView(rtvs[1], clearNormal, 0, nullptr);
+    cmdList->ClearRenderTargetView(rtvs[2], clearAlbedo, 0, nullptr);
     cmdList->ClearDepthStencilView(dsv, D3D12_CLEAR_FLAG_DEPTH, 1.f, 0, 0, nullptr);
 }
 
@@ -141,11 +142,12 @@ void GBuffer::CreateResources(ID3D12Device* device)
 {
     auto heap = dx12::HeapProperties(D3D12_HEAP_TYPE_DEFAULT);
 
-    const DXGI_FORMAT colorFmts[TargetCount] = {GetAlbedoSpecFormat(), GetNormalFormat()};
+    const DXGI_FORMAT colorFmts[TargetCount] = {GetAlbedoSpecFormat(), GetNormalFormat(), GetVelocityFormat()};
 
     D3D12_CLEAR_VALUE clears[TargetCount]{};
     clears[0].Format = colorFmts[0];
     clears[1].Format = colorFmts[1];
+    clears[2].Format = colorFmts[2];
     clears[1].Color[2] = 1.f;
 
     for (uint32_t i = 0; i < TargetCount; ++i)
@@ -195,7 +197,7 @@ void GBuffer::CreateResources(ID3D12Device* device)
     const uint32_t srvStride = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
     D3D12_CPU_DESCRIPTOR_HANDLE srvHandle = m_srvHeap->GetCPUDescriptorHandleForHeapStart();
 
-    for (uint32_t i = 0; i < TargetCount; ++i)
+    for (uint32_t i = 0; i < 2; ++i)
     {
         D3D12_SHADER_RESOURCE_VIEW_DESC srvDesc{};
         srvDesc.Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
@@ -221,4 +223,18 @@ void GBuffer::ReleaseResources()
 {
     for (auto& t : m_targets) t.Reset();
     m_depthStencil.Reset();
+}
+
+void GBuffer::WriteSrvs(ID3D12Device* device, D3D12_CPU_DESCRIPTOR_HANDLE handle) const
+{
+    const auto stride = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
+    const DXGI_FORMAT formats[] = {GetAlbedoSpecFormat(),GetNormalFormat(),GetDepthSrvFormat()};
+    for(uint32_t i=0;i<SrvCount;++i)
+    {
+        D3D12_SHADER_RESOURCE_VIEW_DESC srv{};
+        srv.Shader4ComponentMapping=D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        srv.Format=formats[i]; srv.ViewDimension=D3D12_SRV_DIMENSION_TEXTURE2D; srv.Texture2D.MipLevels=1;
+        device->CreateShaderResourceView(i<2?m_targets[i].Get():m_depthStencil.Get(),&srv,handle);
+        handle.ptr+=stride;
+    }
 }

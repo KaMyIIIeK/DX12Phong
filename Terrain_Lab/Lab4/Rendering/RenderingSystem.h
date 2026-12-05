@@ -61,9 +61,11 @@ public:
     void ToggleTerrainLod();
     void ToggleTerrainFrustumCulling();
     void ToggleTerrainLodColors();
+    void ToggleTerrainShadows();
     bool TerrainLodEnabled() const;
     bool TerrainFrustumCullingEnabled() const;
     bool TerrainLodColorsEnabled() const;
+    bool TerrainShadowsEnabled() const;
     uint32_t TerrainVisibleTileCount() const;
     uint32_t TerrainLodLevelMask() const;
     void ToggleTemporalAA();

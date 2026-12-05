@@ -122,7 +122,11 @@ void App::HandleHotkeys()
     if (JustPressed(m_input->IsKeyDown('9'), m_extraKeys[11])) SwitchLab(RenderingSystem::TemporalAA);
     if (JustPressed(m_input->IsKeyDown('P'), m_extraKeys[3])) m_renderer->CyclePostProcessMode();
     if (JustPressed(m_input->IsKeyDown('G'), m_extraKeys[4])) m_renderer->CycleColorMode();
-    if (JustPressed(m_input->IsKeyDown('H'), m_extraKeys[5])) m_renderer->CycleShadowMode();
+    if (JustPressed(m_input->IsKeyDown('H'), m_extraKeys[5]))
+    {
+        if (m_renderer->GetSceneMode() == RenderingSystem::Terrain) m_renderer->ToggleTerrainShadows();
+        else m_renderer->CycleShadowMode();
+    }
     if (JustPressed(m_input->IsKeyDown('N'), m_extraKeys[6])) m_renderer->ToggleNormalMapping();
     if (JustPressed(m_input->IsKeyDown('M'), m_extraKeys[7])) m_renderer->ToggleDisplacement();
     if (JustPressed(m_input->IsKeyDown('T'), m_extraKeys[8])) m_renderer->ToggleUvEffects();
@@ -278,11 +282,12 @@ void App::UpdateWindowTitle()
     if (m_renderer->GetSceneMode() == RenderingSystem::PostFX)
         swprintf_s(title, L"HDR, гамма-коррекция и постобработка");
     if (m_renderer->GetSceneMode() == RenderingSystem::Terrain)
-        swprintf_s(title, L"Новая лаба 1 — Terrain | Quadtree LOD %s | Frustum %s | Tiles %u | LOD mask 0x%X | Colors %s (V)",
+        swprintf_s(title, L"Новая лаба 1 — Terrain | LOD %s | Frustum %s | Tiles %u | LOD 0x%X | Colors %s (V) | Shadows %s (H)",
             m_renderer->TerrainLodEnabled()?L"ON":L"OFF",
             m_renderer->TerrainFrustumCullingEnabled()?L"ON":L"OFF",
             m_renderer->TerrainVisibleTileCount(), m_renderer->TerrainLodLevelMask(),
-            m_renderer->TerrainLodColorsEnabled()?L"ON":L"OFF");
+            m_renderer->TerrainLodColorsEnabled()?L"ON":L"OFF",
+            m_renderer->TerrainShadowsEnabled()?L"ON":L"OFF");
     if (m_renderer->GetSceneMode() == RenderingSystem::TemporalAA)
         swprintf_s(title, L"Новая лаба 2 — TAA %s | Halton jitter + history reprojection + color clamp | FPS %.1f | Y: toggle",
             m_renderer->TemporalAAEnabled()?L"ON":L"OFF", m_framesPerSecond);
