@@ -31,6 +31,7 @@ private:
     void UpdateCamera(float dt);
     void HandleHotkeys();
     void ApplyCameraPreset(int lab);
+    void FocusSelectedMeshlet();
     void UpdateWindowTitle();
     bool SwitchLab(int lab);
     void ShowUtf8Error(const char* title, const std::string& text) const;
@@ -54,4 +55,5 @@ private:
     bool m_prev1 = false, m_prev2 = false, m_prev3 = false, m_prev4 = false;
     bool m_extraKeys[28]{};
     bool m_prevF = false, m_prevO = false;
+    bool m_rayKeys[6]{}, m_meshKeys[6]{};
 };

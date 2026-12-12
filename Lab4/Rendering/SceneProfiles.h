@@ -123,6 +123,9 @@ namespace scene_profiles
         case 7: return {{0.f, 105.f, -205.f}, 0.f, -0.30f, 55.f, 0.20f, 1400.f};
         case 8: return CameraForLab(4);
         case 9: return {{0.f, 105.f, -205.f}, 0.f, 0.03f, 55.f, 0.20f, 1400.f};
+        case 10: return {{0.f, 6.2f, -9.0f}, 0.f, -0.46f, 4.f, 0.05f, 100.f};
+        case 11: return {{-7.3f, 1.65f, -0.15f}, DirectX::XM_PIDIV2, 0.015f, 7.f, 0.05f, 100.f};
+        case 12: return {{-7.f, 42.f, -66.f}, 0.10f, -0.29f, 15.f, 0.15f, 300.f};
         default: return {};
         }
     }

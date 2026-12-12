@@ -78,7 +78,7 @@ void TerrainScene::Shutdown()
     m_boxPipeline.Reset(); m_boxShadowPipeline.Reset();
     m_boxVS.Reset(); m_boxPS.Reset(); m_boxShadowVS.Reset();
     m_skyPipeline.Reset(); m_skyVS.Reset(); m_skyPS.Reset();
-    m_pipeline.Reset(); m_rootSignature.Reset(); m_vs.Reset(); m_ps.Reset();
+    m_pipeline.Reset(); m_wireframePipeline.Reset(); m_rootSignature.Reset(); m_vs.Reset(); m_ps.Reset();
     m_tiles.clear();
 }
 
@@ -160,6 +160,10 @@ bool TerrainScene::BuildPipeline(ID3D12Device* device, DXGI_FORMAT outputFormat)
     pso.PrimitiveTopologyType = D3D12_PRIMITIVE_TOPOLOGY_TYPE_TRIANGLE;
     pso.NumRenderTargets = 1; pso.RTVFormats[0] = outputFormat; pso.SampleDesc.Count = 1;
     if (FAILED(device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_pipeline)))) return false;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_WIREFRAME;
+    if (FAILED(device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_wireframePipeline)))) return false;
+    pso.RasterizerState.FillMode = D3D12_FILL_MODE_SOLID;
+
     // A second pipeline writes only depth from the light's point of view.
     pso.VS = dx12::ShaderBytecode(m_shadowVS.Get());
     pso.PS = {};
@@ -190,11 +194,17 @@ bool TerrainScene::BuildPipeline(ID3D12Device* device, DXGI_FORMAT outputFormat)
     return SUCCEEDED(device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_skyPipeline)));
 }
 
-void TerrainScene::AdjustAtmosphere(float rayleigh, float mie, float sunYaw)
+void TerrainScene::AdjustAtmosphere(float rayleigh, float mie)
 {
     m_rayleigh=std::clamp(m_rayleigh+rayleigh,0.05f,5.f);
     m_mie=std::clamp(m_mie+mie,0.05f,12.f);
-    m_sunYaw+=sunYaw;
+}
+
+void TerrainScene::RotateSun(float azimuth, float elevation)
+{
+    m_sunAzimuth = std::remainder(m_sunAzimuth + azimuth, XM_2PI);
+    // Keep daylight above the horizon and the shadow camera away from its vertical singularity.
+    m_sunElevation = std::clamp(m_sunElevation + elevation, XMConvertToRadians(1.f), XMConvertToRadians(85.f));
 }
 
 bool TerrainScene::BuildBox(ID3D12Device* device, ID3D12GraphicsCommandList* list,
@@ -464,20 +474,31 @@ void TerrainScene::RecordCommands(ID3D12GraphicsCommandList* cmdList,const XMFLO
                                   const XMFLOAT4X4& proj,const XMFLOAT3& eye,
                                   D3D12_CPU_DESCRIPTOR_HANDLE outputRtv,D3D12_VIEWPORT viewport,D3D12_RECT scissor)
 {
-    const XMMATRIX vp=XMLoadFloat4x4(&view)*XMLoadFloat4x4(&proj); XMFLOAT4X4 viewProj{};
-    XMStoreFloat4x4(&viewProj,vp);
-    // A low sun makes cast shadows clearly visible on the terrain.
-    const XMFLOAT4 sun=m_atmosphereMode ? XMFLOAT4{-std::cos(m_sunYaw)*.95f,-.3f,-std::sin(m_sunYaw)*.95f,0.f}
-                                      : XMFLOAT4{.80f,-.35f,.45f,0.f};
-    const XMVECTOR lightDirection=XMVector3Normalize(XMLoadFloat4(&sun));
+    const XMMATRIX projection = XMLoadFloat4x4(&proj);
+    XMMATRIX viewRotation = XMLoadFloat4x4(&view);
+    const XMMATRIX vp = viewRotation * projection;
+    XMFLOAT4X4 viewProj{};
+    XMStoreFloat4x4(&viewProj, vp);
+
+    // Reconstruct sky rays using camera rotation and projection only.
+    viewRotation.r[3] = XMVectorSet(0.f, 0.f, 0.f, 1.f);
+    const XMMATRIX clipToWorldDirection = XMMatrixInverse(nullptr, viewRotation * projection);
+
+    // Use the same azimuth convention as the camera: positive turns from +Z toward +X.
+    const float horizontal = std::cos(m_sunElevation);
+    const XMVECTOR directionToSun = XMVector3Normalize(m_atmosphereMode
+        ? XMVectorSet(horizontal * std::sin(m_sunAzimuth), std::sin(m_sunElevation),
+                      horizontal * std::cos(m_sunAzimuth), 0.f)
+        : XMVectorSet(-.80f, .35f, -.45f, 0.f));
     const XMVECTOR center=XMVectorSet(0.f,MaxHeight*.5f,0.f,1.f);
-    const XMVECTOR lightEye=XMVectorSubtract(center,XMVectorScale(lightDirection,600.f));
+    const XMVECTOR lightEye = XMVectorAdd(center, XMVectorScale(directionToSun, 600.f));
     const XMMATRIX lightView=XMMatrixLookAtLH(lightEye,center,XMVectorSet(0.f,1.f,0.f,0.f));
     const XMMATRIX lightProj=XMMatrixOrthographicLH(800.f,800.f,1.f,1200.f);
     PassConstants cb{}; XMStoreFloat4x4(&cb.ViewProj,XMMatrixTranspose(vp));
     XMStoreFloat4x4(&cb.LightViewProj,XMMatrixTranspose(lightView*lightProj));
-    XMStoreFloat4x4(&cb.InvViewProj,XMMatrixTranspose(XMMatrixInverse(nullptr,vp)));
-    cb.EyeAndTerrainSize={eye.x,eye.y,eye.z,TerrainSize}; cb.SunDirection=sun;
+    XMStoreFloat4x4(&cb.ClipToWorldDirection, XMMatrixTranspose(clipToWorldDirection));
+    cb.EyeAndTerrainSize = {eye.x, eye.y, eye.z, TerrainSize};
+    XMStoreFloat4(&cb.DirectionToSun, directionToSun);
     cb.HeightAndTexel={MaxHeight,1.f/HeightMapSize,1.f/ShadowMapSize,0.f};
     cb.Atmosphere={m_atmosphereMode?1.f:0.f,m_aerialPerspective?1.f:0.f,m_rayleigh,m_mie*(m_dirtyAtmosphere?5.f:1.f)};
     std::memcpy(m_mappedPass,&cb,sizeof(cb));
@@ -491,7 +512,7 @@ void TerrainScene::RecordCommands(ID3D12GraphicsCommandList* cmdList,const XMFLO
     cmdList->RSSetViewports(1,&viewport); cmdList->RSSetScissorRects(1,&scissor);
     cmdList->OMSetRenderTargets(1,&outputRtv,FALSE,&dsv);
     cmdList->ClearRenderTargetView(outputRtv,clear,0,nullptr); cmdList->ClearDepthStencilView(dsv,D3D12_CLEAR_FLAG_DEPTH,1.f,0,0,nullptr);
-    cmdList->SetGraphicsRootSignature(m_rootSignature.Get()); cmdList->SetPipelineState(m_pipeline.Get());
+    cmdList->SetGraphicsRootSignature(m_rootSignature.Get());
     cmdList->SetGraphicsRootConstantBufferView(0,m_passBuffer->GetGPUVirtualAddress());
     ID3D12DescriptorHeap* heaps[]={m_srvHeap.Get()}; cmdList->SetDescriptorHeaps(1,heaps);
     cmdList->SetGraphicsRootDescriptorTable(2,m_srvHeap->GetGPUDescriptorHandleForHeapStart());
@@ -502,8 +523,9 @@ void TerrainScene::RecordCommands(ID3D12GraphicsCommandList* cmdList,const XMFLO
     {
         cmdList->SetPipelineState(m_skyPipeline.Get());
         cmdList->DrawInstanced(3,1,0,0);
-        cmdList->SetPipelineState(m_pipeline.Get());
     }
+    cmdList->SetPipelineState(!m_atmosphereMode && m_wireframe
+        ? m_wireframePipeline.Get() : m_pipeline.Get());
     cmdList->IASetVertexBuffers(0,1,&m_vbv); cmdList->IASetIndexBuffer(&m_ibv);
     for(const Tile& tile:m_tiles)
     {

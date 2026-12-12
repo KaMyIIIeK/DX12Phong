@@ -5,6 +5,9 @@
 #include "SceneRenderTarget.h"
 #include "TerrainScene.h"
 #include "TemporalAAPass.h"
+#include "DlssPass.h"
+#include "MarchingCubesScene.h"
+#include "RayShadowScene.h"
 #include "SceneProfiles.h"
 #include "Dx12Helpers.h"
 #include "AssetPath.h"
@@ -133,6 +136,7 @@ void RenderingSystem::Shutdown()
 {
     if (!m_device && !m_factory) return;
     if (m_initialized && m_cmdQueue && m_fence) FlushGpu();
+    m_dlss.reset();
 
     if (m_lab1) { m_lab1->Shutdown(); m_lab1.reset(); }
     if (m_lab2) { m_lab2->Shutdown(); m_lab2.reset(); }
@@ -143,6 +147,9 @@ void RenderingSystem::Shutdown()
     if (m_lab6) { m_lab6->Shutdown(); m_lab6.reset(); }
     if (m_terrain) { m_terrain->Shutdown(); m_terrain.reset(); }
     if (m_temporalAA) { m_temporalAA->Shutdown(); m_temporalAA.reset(); }
+    m_rayShadows.reset();
+    m_marchingCubes.reset();
+    if (m_meshDemo) { m_meshDemo->Shutdown(); m_meshDemo.reset(); }
     if (m_postProcess) { m_postProcess->Shutdown(); m_postProcess.reset(); }
     if (m_sceneColor) { m_sceneColor->Shutdown(); m_sceneColor.reset(); }
     for (auto& b : m_backBuffers) b.Reset();
@@ -162,20 +169,36 @@ void RenderingSystem::Shutdown()
 void RenderingSystem::Draw(float dt)
 {
     if (!m_initialized || !m_width || !m_height) return;
+    auto* dlss = m_dlss.get();
+    const uint32_t renderWidth = dlss ? dlss->Width() : m_width;
+    const uint32_t renderHeight = dlss ? dlss->Height() : m_height;
+    const D3D12_VIEWPORT renderViewport{0.f, 0.f, static_cast<float>(renderWidth), static_cast<float>(renderHeight), 0.f, 1.f};
+    const D3D12_RECT renderScissor{0, 0, static_cast<LONG>(renderWidth), static_cast<LONG>(renderHeight)};
     XMFLOAT4X4 renderProj = m_proj;
     XMFLOAT2 jitterPixels{0.f, 0.f};
-    if (m_sceneMode == TemporalAA && m_taaEnabled)
+    if (m_sceneMode == TemporalAA && (m_taaEnabled || dlss))
     {
-        const uint32_t sample = (m_taaJitterIndex++ % 8u) + 1u;
+        const float scale = static_cast<float>(m_width) / renderWidth;
+        const uint32_t phaseCount = dlss ? static_cast<uint32_t>(std::ceil(8.f * scale * scale)) : 8u;
+        const uint32_t sample = (m_taaJitterIndex++ % phaseCount) + 1u;
         jitterPixels = {Halton(sample, 2u) - .5f, Halton(sample, 3u) - .5f};
-        renderProj._31 += jitterPixels.x * 2.f / static_cast<float>(m_width);
-        renderProj._32 -= jitterPixels.y * 2.f / static_cast<float>(m_height);
+        renderProj._31 += jitterPixels.x * 2.f / static_cast<float>(renderWidth);
+        renderProj._32 -= jitterPixels.y * 2.f / static_cast<float>(renderHeight);
     }
     BeginFrame();
-    m_sceneColor->TransitionToRenderTarget(m_cmdList.Get());
-    const auto rtv = m_sceneColor->GetRtv();
+    auto* sceneColor = dlss ? &dlss->Input() : m_sceneColor.get();
+    sceneColor->TransitionToRenderTarget(m_cmdList.Get());
+    const auto rtv = sceneColor->GetRtv();
 
-    if (m_sceneMode == Terrain || m_sceneMode == Atmosphere)
+    if (m_sceneMode == RayShadows)
+    {
+        m_rayShadows->RecordCommands(m_cmdList.Get(), m_view, m_proj, rtv, m_viewport, m_scissor);
+    }
+    else if (m_sceneMode == MarchingCubes)
+    {
+        m_marchingCubes->RecordCommands(m_cmdList.Get(), m_view, m_proj, m_eye, rtv, m_viewport, m_scissor);
+    }
+    else if (m_sceneMode == Terrain || m_sceneMode == Atmosphere)
     {
         m_terrain->SetAtmosphereMode(m_sceneMode == Atmosphere);
         m_terrain->RecordCommands(m_cmdList.Get(), m_view, renderProj, m_eye, rtv, m_viewport, m_scissor);
@@ -194,6 +217,7 @@ void RenderingSystem::Draw(float dt)
         if (m_sceneMode == Lab1) scene = m_lab1.get();
         else if (m_sceneMode == Lab2) scene = m_lab2.get();
         else if (m_sceneMode == Lab3) scene = m_lab3.get();
+        else if (m_sceneMode == MeshDemoScene) scene = m_meshDemo.get();
         else if (m_sceneMode == Lab5 || m_sceneMode == PostFX || m_sceneMode == TemporalAA) scene = m_lab5.get();
 
         if (scene)
@@ -201,7 +225,7 @@ void RenderingSystem::Draw(float dt)
             scene->SetTemporalMode(m_sceneMode == TemporalAA);
             scene->SetUnjitteredProjection(m_proj);
             scene->SetCamera(m_view, renderProj, m_eye);
-            scene->RecordCommands(m_cmdList.Get(), rtv, m_viewport, m_scissor, dt);
+            scene->RecordCommands(m_cmdList.Get(), rtv, renderViewport, renderScissor, dt);
         }
         else
         {
@@ -211,24 +235,39 @@ void RenderingSystem::Draw(float dt)
         }
     }
 
-    m_sceneColor->TransitionToPixelShaderResource(m_cmdList.Get());
-    SceneRenderTarget* displayTarget = m_sceneColor.get();
-    if (m_sceneMode == TemporalAA && m_temporalAA && m_lab5)
+    bool dlssFailed = false;
+    SceneRenderTarget* displayTarget = sceneColor;
+    if (dlss)
     {
         m_lab5->PrepareDepthForSampling(m_cmdList.Get());
-        displayTarget = m_temporalAA->RecordCommands(m_cmdList.Get(), m_sceneColor->GetResource(),
-            m_lab5->GetDepthResource(), m_lab5->GetVelocityResource(),
-            jitterPixels, m_viewport, m_scissor, m_taaEnabled, m_showMotion, m_clampHistory, m_reproject);
+        dlssFailed = !dlss->Evaluate(m_cmdList.Get(), m_lab5->GetDepthResource(),
+            m_lab5->GetVelocityResource(), jitterPixels, dt, m_dlssStatus);
+        if (!dlssFailed) displayTarget = &dlss->Output();
+    }
+    else
+    {
+        sceneColor->TransitionToPixelShaderResource(m_cmdList.Get());
+        if (m_sceneMode == TemporalAA && m_temporalAA && m_lab5)
+        {
+            m_lab5->PrepareDepthForSampling(m_cmdList.Get());
+            displayTarget = m_temporalAA->RecordCommands(m_cmdList.Get(), sceneColor->GetResource(),
+                m_lab5->GetDepthResource(), m_lab5->GetVelocityResource(),
+                jitterPixels, m_viewport, m_scissor, m_taaEnabled, m_showMotion, m_clampHistory, m_reproject);
+        }
     }
     m_postProcess->RecordCommands(m_cmdList.Get(), CurrentBackBufferRTV(), m_viewport, m_scissor,
-        displayTarget->GetSrvHeap(), displayTarget->GetSrv(), {m_effect, m_color});
+        displayTarget->GetSrvHeap(), displayTarget->GetSrv(),
+        m_sceneMode >= RayShadows ? PostProcessPass::Settings{} : PostProcessPass::Settings{m_effect, m_color});
     EndFrame();
+    if (dlssFailed) DisableDlss();
 }
 
 void RenderingSystem::OnResize(uint32_t width, uint32_t height)
 {
     if (!m_initialized || !width || !height) return;
     FlushGpu();
+    const bool restoreDlss = m_dlss != nullptr;
+    m_dlss.reset();
     m_width = width; m_height = height;
 
     for (auto& b : m_backBuffers) b.Reset();
@@ -248,8 +287,12 @@ void RenderingSystem::OnResize(uint32_t width, uint32_t height)
     if (m_lab6) m_lab6->OnResize(m_device.Get(), width, height);
     if (m_terrain) m_terrain->OnResize(m_device.Get(), width, height);
     if (m_temporalAA) m_temporalAA->OnResize(m_device.Get(), width, height);
+    if (m_rayShadows) m_rayShadows->OnResize(m_device.Get(), width, height);
+    if (m_meshDemo) m_meshDemo->OnResize(m_device.Get(), width, height);
+    if (m_marchingCubes) m_marchingCubes->OnResize(m_device.Get(), width, height);
     m_sceneColor->Resize(m_device.Get(), width, height);
     m_postProcess->OnResize(width, height);
+    if (restoreDlss) EnableDlss();
 }
 
 void RenderingSystem::SetCamera(const XMFLOAT3& eye, float yaw, float pitch)
@@ -263,8 +306,11 @@ void RenderingSystem::SetCamera(const XMFLOAT3& eye, float yaw, float pitch)
     XMStoreFloat4x4(&m_view, XMMatrixLookToLH(XMLoadFloat3(&eye), forward, XMVectorSet(0.f, 1.f, 0.f, 0.f)));
     const float dx=eye.x-oldEye.x,dy=eye.y-oldEye.y,dz=eye.z-oldEye.z;
     const float directionDot=oldView._13*m_view._13+oldView._23*m_view._23+oldView._33*m_view._33;
-    if (m_temporalAA && m_sceneMode==TemporalAA && (dx*dx+dy*dy+dz*dz>9.f || directionDot<.8f))
-        m_temporalAA->ResetHistory();
+    if (m_sceneMode == TemporalAA && (dx*dx+dy*dy+dz*dz > 9.f || directionDot < .8f))
+    {
+        if (m_temporalAA) m_temporalAA->ResetHistory();
+        if (m_dlss) m_dlss->ResetHistory();
+    }
     SyncDeferredSceneCameras();
 }
 
@@ -282,12 +328,97 @@ bool RenderingSystem::SetSceneMode(int mode, std::string* error)
     if (mode == Lab2 && !EnsureLab2(error)) return false;
     if (mode == Lab3 && !EnsureLab3(error)) return false;
     if (mode == Lab4 && !EnsureLab4(error)) return false;
-    if (mode >= Lab5 && !EnsureExtra(mode, error)) return false;
+    if (mode >= Lab5 && mode <= Atmosphere && !EnsureExtra(mode, error)) return false;
+    if (mode == RayShadows && !m_rayShadows)
+    {
+        try
+        {
+            auto scene = std::make_unique<RayShadowScene>();
+            scene->Initialize(m_device.Get(), SceneColorFormat, m_width, m_height);
+            m_rayShadows = std::move(scene);
+        }
+        catch (const std::exception& ex)
+        {
+            if (error) *error = ex.what();
+            return false;
+        }
+    }
+    if (mode == MeshDemoScene && !m_meshDemo && !LoadMeshDemo(false, error)) return false;
+    if (mode == MarchingCubes && !m_marchingCubes)
+    {
+        try
+        {
+            auto scene = std::make_unique<MarchingCubesScene>();
+            scene->Initialize(m_device.Get(), m_cmdQueue.Get(), SceneColorFormat, m_width, m_height);
+            m_marchingCubes = std::move(scene);
+        }
+        catch (const std::exception& ex)
+        {
+            if (error) *error = ex.what();
+            return false;
+        }
+    }
+    if (mode != TemporalAA && m_dlss)
+    {
+        DisableDlss();
+        m_dlssStatus = L"выкл";
+    }
     if (m_temporalAA && mode != m_sceneMode) m_temporalAA->ResetHistory();
     m_sceneMode = mode;
     if (mode == TemporalAA) m_taaJitterIndex = 0;
     SyncDeferredSceneCameras();
     return true;
+}
+
+bool RenderingSystem::LoadMeshDemo(bool useDirectStorage, std::string* error)
+{
+    try
+    {
+        auto options = scene_profiles::Lab2Sponza();
+        options.EnableMeshPipeline = true;
+        options.UseDirectStorage = useDirectStorage;
+        std::unique_ptr<DeferredScene> scene;
+        if (!InitDeferred(m_device.Get(), m_cmdQueue.Get(), SceneColorFormat, m_width, m_height, scene, options))
+        {
+            if (error) *error = "Не удалось загрузить Sponza для ЛР №5.";
+            return false;
+        }
+        std::wstring status = L"обычная загрузка";
+        if (useDirectStorage)
+        {
+            wchar_t text[100]{};
+            swprintf_s(text, L"DirectStorage, %u файлов, %.1f МиБ",
+                scene->StorageFileCount(), scene->StorageByteCount() / (1024.0 * 1024.0));
+            status = text;
+        }
+        m_meshDemo = std::move(scene);
+        m_meshStorageStatus = std::move(status);
+        return true;
+    }
+    catch (const std::exception& ex)
+    {
+        if (error) *error = ex.what();
+        return false;
+    }
+}
+
+void RenderingSystem::ToggleMeshStorage()
+{
+    if (m_sceneMode != MeshDemoScene || !m_meshDemo) return;
+    const bool loadWithDirectStorage = !m_meshDemo->UsesDirectStorage();
+    std::string error;
+    if (!LoadMeshDemo(loadWithDirectStorage, &error))
+    {
+        OutputDebugStringA((error + "\n").c_str());
+        m_meshStorageStatus = asset::Utf8ToWide(error);
+    }
+}
+
+std::wstring RenderingSystem::MarchingCubesStatus() const
+{
+    if (!m_marchingCubes) return L"Marching Cubes";
+    return L"Доп — Marching Cubes | Чанки " + std::to_wstring(m_marchingCubes->ChunkCount()) +
+        L" | Треугольники " + std::to_wstring(m_marchingCubes->TriangleCount()) + L" | Triplanar Mapping";
 }
 
 bool RenderingSystem::EnsureLab2(std::string* error)
@@ -582,25 +713,89 @@ void RenderingSystem::DropCage() { if (m_lab6) m_lab6->DropPrisonCage(); }
 void RenderingSystem::ToggleTerrainLod() { if (m_terrain) m_terrain->ToggleAdaptiveLod(); }
 void RenderingSystem::ToggleTerrainFrustumCulling() { if (m_terrain) m_terrain->ToggleFrustumCulling(); }
 void RenderingSystem::ToggleTerrainLodColors() { if (m_terrain) m_terrain->ToggleLodColors(); }
+void RenderingSystem::ToggleTerrainWireframe() { if (m_terrain) m_terrain->ToggleWireframe(); }
 void RenderingSystem::ToggleTerrainShadows() { if (m_terrain) m_terrain->ToggleShadows(); }
 bool RenderingSystem::TerrainLodEnabled() const { return m_terrain && m_terrain->AdaptiveLodEnabled(); }
 bool RenderingSystem::TerrainFrustumCullingEnabled() const { return m_terrain && m_terrain->FrustumCullingEnabled(); }
 bool RenderingSystem::TerrainLodColorsEnabled() const { return m_terrain && m_terrain->LodColorsEnabled(); }
+bool RenderingSystem::TerrainWireframeEnabled() const { return m_terrain && m_terrain->WireframeEnabled(); }
 bool RenderingSystem::TerrainShadowsEnabled() const { return m_terrain && m_terrain->ShadowsEnabled(); }
 uint32_t RenderingSystem::TerrainVisibleTileCount() const { return m_terrain ? m_terrain->VisibleTileCount() : 0u; }
 uint32_t RenderingSystem::TerrainLodLevelMask() const { return m_terrain ? m_terrain->LodLevelMask() : 0u; }
 void RenderingSystem::ToggleTemporalAA()
 {
+    if (m_dlss)
+    {
+        ToggleDlss();
+        m_taaEnabled = true;
+        return;
+    }
     m_taaEnabled = !m_taaEnabled; m_taaJitterIndex = 0;
     if (m_temporalAA) m_temporalAA->ResetHistory();
 }
+
+void RenderingSystem::ToggleDlss()
+{
+    if (m_sceneMode != TemporalAA) return;
+    if (m_dlss)
+    {
+        DisableDlss();
+        m_dlssStatus = L"выкл";
+        return;
+    }
+    EnableDlss();
+}
+
+void RenderingSystem::EnableDlss()
+{
+    auto pass = std::make_unique<DlssPass>();
+    try
+    {
+        if (!pass->Initialize(m_device.Get(), m_cmdQueue.Get(), SceneColorFormat, m_width, m_height, m_dlssStatus))
+            return;
+    }
+    catch (const std::exception& error)
+    {
+        OutputDebugStringA(error.what());
+        m_dlssStatus = L"ошибка инициализации";
+        return;
+    }
+    m_lab5->OnResize(m_device.Get(), pass->Width(), pass->Height());
+    m_dlss = std::move(pass);
+    m_showMotion = false;
+    m_taaJitterIndex = 0;
+    m_temporalAA->ResetHistory();
+}
+
+void RenderingSystem::DisableDlss()
+{
+    FlushGpu();
+    m_dlss.reset();
+    m_lab5->OnResize(m_device.Get(), m_width, m_height);
+    m_taaJitterIndex = 0;
+    m_temporalAA->ResetHistory();
+}
+
 uint32_t RenderingSystem::TemporalAAFrames() const { return m_temporalAA ? m_temporalAA->AccumulatedFrames() : 0u; }
-void RenderingSystem::ToggleMotionVectors() { m_showMotion=!m_showMotion; if(m_temporalAA) m_temporalAA->ResetHistory(); }
+void RenderingSystem::ToggleMotionVectors()
+{
+    if (m_dlss) ToggleDlss();
+    m_showMotion = !m_showMotion;
+    if (m_temporalAA) m_temporalAA->ResetHistory();
+}
 void RenderingSystem::ToggleHistoryClamp() { m_clampHistory=!m_clampHistory; if(m_temporalAA) m_temporalAA->ResetHistory(); }
 void RenderingSystem::ToggleReprojection() { m_reproject=!m_reproject; if(m_temporalAA) m_temporalAA->ResetHistory(); }
 void RenderingSystem::ToggleAnimatedObject() { if(m_lab5) m_lab5->ToggleAnimatedObject(); }
 void RenderingSystem::ToggleAerialPerspective() { if (m_terrain) m_terrain->ToggleAerialPerspective(); }
 void RenderingSystem::ToggleAtmospherePreset() { if (m_terrain) m_terrain->ToggleAtmospherePreset(); }
-void RenderingSystem::AdjustAtmosphere(float r,float m,float yaw) { if (m_terrain) m_terrain->AdjustAtmosphere(r,m,yaw); }
+void RenderingSystem::AdjustAtmosphere(float rayleigh, float mie)
+{
+    if (m_terrain) m_terrain->AdjustAtmosphere(rayleigh, mie);
+}
+void RenderingSystem::RotateSun(float azimuth, float elevation)
+{
+    if (m_terrain) m_terrain->RotateSun(azimuth, elevation);
+}
+float RenderingSystem::SunElevation() const { return m_terrain ? m_terrain->SunElevation() : 0.f; }
 bool RenderingSystem::AerialPerspectiveEnabled() const { return m_terrain && m_terrain->AerialPerspectiveEnabled(); }
 bool RenderingSystem::DirtyAtmosphere() const { return m_terrain && m_terrain->DirtyAtmosphere(); }

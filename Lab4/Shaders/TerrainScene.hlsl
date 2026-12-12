@@ -2,9 +2,9 @@ cbuffer PassCB : register(b0)
 {
     float4x4 gViewProj;
     float4x4 gLightViewProj;
-    float4x4 gInvViewProj;
+    float4x4 gClipToWorldDirection;
     float4 gEyeAndTerrainSize;
-    float4 gSunDirection;
+    float4 gDirectionToSun; // normalized world-space vector from the scene toward the sun
     float4 gHeightAndTexel;
     float4 gAtmosphere;
 };
@@ -65,7 +65,7 @@ float TerrainShadow(float3 worldPosition, float3 normal)
     const float2 uv = float2(lightNdc.x * 0.5f + 0.5f, 0.5f - lightNdc.y * 0.5f);
     if (any(uv < 0.0f) || any(uv > 1.0f) || lightNdc.z < 0.0f || lightNdc.z > 1.0f)
         return 1.0f;
-    const float facing = saturate(dot(normal, -normalize(gSunDirection.xyz)));
+    const float facing = saturate(dot(normal, gDirectionToSun.xyz));
     const float bias = lerp(0.0009f, 0.0004f, facing);
     const float texel = gHeightAndTexel.z;
     float visibility = 0.0f;
@@ -81,7 +81,7 @@ float3 ScatteredLight(float3 direction, float distanceMeters, bool sky, out floa
     const float pi=3.14159265f;
     const float3 betaR=float3(5.8e-6f,13.5e-6f,33.1e-6f)*gAtmosphere.z;
     const float3 betaM=float3(3.0e-6f,3.0e-6f,3.0e-6f)*gAtmosphere.w;
-    const float3 sun=normalize(-gSunDirection.xyz);
+    const float3 sun = gDirectionToSun.xyz;
     const float c=dot(direction,sun);
     const float phaseR=3.0f/(16.0f*pi)*(1.0f+c*c);
     const float g=0.76f, g2=g*g;
@@ -143,12 +143,11 @@ SkyOut SkyVS(uint id:SV_VertexID)
 }
 float4 SkyPS(SkyOut input):SV_Target
 {
-    const float4 clip=float4(input.Uv*float2(2,-2)+float2(-1,1),1,1);
-    float4 farWorld=mul(clip,gInvViewProj); farWorld.xyz/=farWorld.w;
-    const float3 direction=normalize(farWorld.xyz-gEyeAndTerrainSize.xyz);
+    const float2 ndc = input.Uv * float2(2, -2) + float2(-1, 1);
+    const float3 direction = normalize(mul(float4(ndc, 1, 1), gClipToWorldDirection).xyz);
     float3 transmittance;
     float3 color=ScatteredLight(direction,0,true,transmittance);
-    const float sunDisk=smoothstep(0.9997f,0.9999f,dot(direction,normalize(-gSunDirection.xyz)));
+    const float sunDisk=smoothstep(0.9997f,0.9999f,dot(direction, gDirectionToSun.xyz));
     color+=sunDisk*4.0f*transmittance;
     return float4(color,1);
 }
@@ -184,7 +183,7 @@ float4 TerrainPS(VSOut input) : SV_Target
     // gTile.w is a per-draw constant; avoid interpolating and truncating it per pixel.
     if (gTileFlags.x > 0.5f) albedo = lerp(albedo, LevelColor(gTile.w), 0.55f);
     const float visibility = TerrainShadow(input.World, normal);
-    const float diffuse = 0.22f + 0.78f*saturate(dot(normal,-normalize(gSunDirection.xyz)))*visibility;
+    const float diffuse = 0.22f + 0.78f*saturate(dot(normal, gDirectionToSun.xyz))*visibility;
     const float distanceToEye = distance(input.World,gEyeAndTerrainSize.xyz);
     const float fog = saturate((distanceToEye-260.0f)/430.0f);
     const float3 lit = albedo*diffuse + float3(0.035,0.045,0.055);
@@ -230,7 +229,7 @@ float4 BoxPS(BoxOut input) : SV_Target
 {
     const float3 normal = normalize(input.Normal);
     const float visibility = TerrainShadow(input.World, normal);
-    const float diffuse = 0.22f + 0.78f * saturate(dot(normal, -normalize(gSunDirection.xyz))) * visibility;
+    const float diffuse = 0.22f + 0.78f * saturate(dot(normal, gDirectionToSun.xyz)) * visibility;
     float3 albedo = float3(0.88f, 0.43f, 0.10f);
     // Thin dark edges make the individual cubes and their contact lines visible.
     const float3 edge = step(0.46f, abs(input.Local));

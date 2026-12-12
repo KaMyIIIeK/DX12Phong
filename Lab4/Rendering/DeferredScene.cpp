@@ -1,4 +1,5 @@
 #include "DeferredScene.h"
+#include "DirectStorageReader.h"
 #include "GBuffer.h"
 #include "ObjLoader.h"
 #include "ImageLoader.h"
@@ -67,6 +68,11 @@ bool DeferredScene::Initialize(ID3D12Device* device, ID3D12CommandQueue* cmdQueu
     m_uvEffectsEnabled = HasUvEffectsConfigured(m_options);
     if (m_options.MeshPath.empty())
         return false;
+    if (m_options.EnableMeshPipeline)
+    {
+        MeshletPipeline::CheckSupport(device);
+        m_meshlets = std::make_unique<MeshletPipeline>();
+    }
     if (m_options.Lights.empty())
     {
         SceneLight fallbackLight{};
@@ -141,18 +147,25 @@ void DeferredScene::RecordCommands(ID3D12GraphicsCommandList* cmdList,
     m_gBuffer->TransitionDepthToWrite(cmdList);
     m_gBuffer->BindForGeometryPass(cmdList);
 
-    cmdList->SetGraphicsRootSignature(m_rootSig.Get());
-    cmdList->SetPipelineState(m_geometryPSO.Get());
-    cmdList->SetGraphicsRootConstantBufferView(0, m_passCB->GetGPUVirtualAddress());
+    ComPtr<ID3D12GraphicsCommandList6> meshCommands;
+    if (m_meshlets && m_meshlets->Enabled())
+    {
+        dx12::ThrowIfFailed(cmdList->QueryInterface(IID_PPV_ARGS(&meshCommands)), "Mesh shader command list");
+        m_meshlets->Bind(cmdList, m_vbv.BufferLocation);
+    }
+    else
+    {
+        cmdList->SetGraphicsRootSignature(m_rootSig.Get());
+        cmdList->SetPipelineState(m_geometryPSO.Get());
+        cmdList->IASetPrimitiveTopology(m_options.UseTessellation
+            ? D3D_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+        cmdList->IASetVertexBuffers(0, 1, &m_vbv);
+        cmdList->IASetIndexBuffer(&m_ibv);
+    }
 
+    cmdList->SetGraphicsRootConstantBufferView(0, m_passCB->GetGPUVirtualAddress());
     ID3D12DescriptorHeap* texHeaps[] = {m_textureHeap.Get()};
     cmdList->SetDescriptorHeaps(1, texHeaps);
-    cmdList->IASetPrimitiveTopology(
-        m_options.UseTessellation
-            ? D3D_PRIMITIVE_TOPOLOGY_3_CONTROL_POINT_PATCHLIST
-            : D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    cmdList->IASetVertexBuffers(0, 1, &m_vbv);
-    cmdList->IASetIndexBuffer(&m_ibv);
 
     auto heapBase = m_textureHeap->GetGPUDescriptorHandleForHeapStart();
     auto srvAt = [&](uint32_t slot) {
@@ -161,17 +174,25 @@ void DeferredScene::RecordCommands(ID3D12GraphicsCommandList* cmdList,
         return h;
     };
 
+    const auto* selected = m_meshlets && m_meshlets->Single() ? &m_meshlets->Selected() : nullptr;
     for (size_t itemIndex=0; itemIndex<m_drawItems.size(); ++itemIndex)
     {
         const DrawItem& item=m_drawItems[itemIndex];
         if (item.TemporalDemo && !m_temporalMode) continue;
+        if (selected && (selected->FirstIndex < item.StartIndexLocation ||
+            selected->FirstIndex - item.StartIndexLocation >= item.IndexCount))
+            continue;
         cmdList->SetGraphicsRootDescriptorTable(1, srvAt(item.TextureIndex));
         cmdList->SetGraphicsRootDescriptorTable(5, srvAt(item.NormalTextureIndex));
         cmdList->SetGraphicsRootDescriptorTable(6, srvAt(item.DisplacementTextureIndex));
         MaterialConstants material=item.Material;
         material.SurfaceParams.z=item.TemporalDemo ? 1.f : 0.f;
         cmdList->SetGraphicsRoot32BitConstants(2, kMaterialConstantCount, &material, 0);
-        cmdList->DrawIndexedInstanced(item.IndexCount, 1, item.StartIndexLocation, 0, 0);
+        if (meshCommands)
+            m_meshlets->Draw(meshCommands.Get(), itemIndex);
+        else
+            cmdList->DrawIndexedInstanced(selected ? selected->Triangles * 3 : item.IndexCount, 1,
+                selected ? selected->FirstIndex : item.StartIndexLocation, 0, 0);
     }
 
     // Lighting pass (back buffer)
@@ -295,6 +316,8 @@ bool DeferredScene::BuildRootSignature(ID3D12Device* device)
 
     if (!dx12::CreateRootSignature(device, desc, m_rootSig))
         return false;
+    if (m_meshlets && !m_meshlets->BuildRootSignature(device, desc))
+        return false;
 
     D3D12_ROOT_PARAMETER shadowParams[2]{};
     dx12::SetRootCbv(shadowParams[0], 0, D3D12_SHADER_VISIBILITY_VERTEX);
@@ -351,6 +374,7 @@ bool DeferredScene::BuildPSOs(ID3D12Device* device, DXGI_FORMAT backBufferFmt)
     geoPso.DSVFormat = m_gBuffer->GetDepthStencilFormat();
     geoPso.SampleDesc = {1, 0};
     dx12::ThrowIfFailed(device->CreateGraphicsPipelineState(&geoPso, IID_PPV_ARGS(&m_geometryPSO)), "Geometry PSO");
+    if (m_meshlets) m_meshlets->BuildPipeline(device, geoPso);
 
     D3D12_RASTERIZER_DESC shadowRaster = raster;
     shadowRaster.DepthBias = 2500;
@@ -436,8 +460,9 @@ bool DeferredScene::BuildLightingSrvHeap(ID3D12Device* device)
 bool DeferredScene::BuildSceneGeometry(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList,
                                        std::vector<ComPtr<ID3D12Resource>>& uploads)
 {
+    auto storage = m_options.UseDirectStorage ? std::make_unique<DirectStorageReader>() : nullptr;
     MeshData model;
-    if (!LoadObj(m_options.MeshPath, model, m_options.EnableNormalMapping))
+    if (!LoadObj(m_options.MeshPath, model, m_options.EnableNormalMapping, storage.get()))
         throw std::runtime_error("Failed to load OBJ: " + m_options.MeshPath);
 
     auto applyTextureOverride = [&](const std::string& requested, std::vector<std::string>& paths, int kind)
@@ -508,7 +533,7 @@ bool DeferredScene::BuildSceneGeometry(ID3D12Device* device, ID3D12GraphicsComma
     for (size_t i = 1; i < model.DiffusePaths.size(); ++i)
     {
         Image image;
-        if (LoadImage(model.DiffusePaths[i], image)) createTexture(slot, image);
+        if (LoadImage(model.DiffusePaths[i], image, storage.get())) createTexture(slot, image);
         else { m_textures[slot] = m_textures[diffuseMap[0]]; }
         diffuseMap[i] = slot++;
     }
@@ -521,7 +546,7 @@ bool DeferredScene::BuildSceneGeometry(ID3D12Device* device, ID3D12GraphicsComma
         for (size_t i = 1; i < model.NormalPaths.size(); ++i)
         {
             Image image;
-            if (LoadImage(model.NormalPaths[i], image)) createTexture(slot, image);
+            if (LoadImage(model.NormalPaths[i], image, storage.get())) createTexture(slot, image);
             else m_textures[slot] = m_textures[normalFallback];
             normalMap[i] = slot++;
         }
@@ -535,7 +560,7 @@ bool DeferredScene::BuildSceneGeometry(ID3D12Device* device, ID3D12GraphicsComma
         for (size_t i = 1; i < model.DisplacementPaths.size(); ++i)
         {
             Image image;
-            if (LoadImage(model.DisplacementPaths[i], image)) createTexture(slot, image);
+            if (LoadImage(model.DisplacementPaths[i], image, storage.get())) createTexture(slot, image);
             else m_textures[slot] = m_textures[displacementFallback];
             displacementMap[i] = slot++;
         }
@@ -606,12 +631,20 @@ bool DeferredScene::BuildSceneGeometry(ID3D12Device* device, ID3D12GraphicsComma
     const UINT64 vbSize = static_cast<UINT64>(model.Vertices.size()) * sizeof(MeshVertex);
     const UINT64 ibSize = static_cast<UINT64>(model.Indices.size()) * sizeof(uint32_t);
     ComPtr<ID3D12Resource> vbUpload, ibUpload;
-    m_vertexBuffer = dx12::CreateDefaultBuffer(device, cmdList, model.Vertices.data(), vbSize, vbUpload);
+    auto vertexState = D3D12_RESOURCE_STATE_VERTEX_AND_CONSTANT_BUFFER | D3D12_RESOURCE_STATE_INDEX_BUFFER;
+    if (m_meshlets)
+    {
+        m_meshlets->BuildGeometry(device, cmdList, model, uploads);
+        vertexState |= D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE;
+    }
+    m_vertexBuffer = dx12::CreateDefaultBuffer(device, cmdList, model.Vertices.data(), vbSize, vbUpload, vertexState);
     m_indexBuffer = dx12::CreateDefaultBuffer(device, cmdList, model.Indices.data(), ibSize, ibUpload);
     uploads.push_back(vbUpload);
     uploads.push_back(ibUpload);
     m_vbv = {m_vertexBuffer->GetGPUVirtualAddress(), static_cast<UINT>(vbSize), sizeof(MeshVertex)};
     m_ibv = {m_indexBuffer->GetGPUVirtualAddress(), static_cast<UINT>(ibSize), DXGI_FORMAT_R32_UINT};
+    m_storageFiles = storage ? storage->FileCount() : 0;
+    m_storageBytes = storage ? storage->ByteCount() : 0;
     return true;
 }
 
@@ -679,6 +712,20 @@ void DeferredScene::DrawSceneGeometryDepthOnly(ID3D12GraphicsCommandList* cmdLis
         if (!item.TemporalDemo) cmdList->DrawIndexedInstanced(item.IndexCount, 1, item.StartIndexLocation, 0, 0);
 }
 
+void DeferredScene::RotateMeshModel()
+{
+    m_meshYaw = std::fmod(m_meshYaw + XM_PI / 12.f, XM_2PI);
+}
+
+MeshletPipeline::Bounds DeferredScene::SelectedMeshletWorldBounds() const
+{
+    auto bounds = m_meshlets->Selected();
+    const auto world = XMMatrixRotationY(m_meshYaw) * BuildSceneWorldMatrix(m_options);
+    XMStoreFloat3(&bounds.Center, XMVector3TransformCoord(XMLoadFloat3(&bounds.Center), world));
+    bounds.Radius *= m_options.SceneScale;
+    return bounds;
+}
+
 void DeferredScene::UpdatePassConstants(uint32_t width, uint32_t height)
 {
     if (!m_mappedPassCB) return;
@@ -686,7 +733,8 @@ void DeferredScene::UpdatePassConstants(uint32_t width, uint32_t height)
     const XMMATRIX view = XMLoadFloat4x4(&m_view);
     XMMATRIX vp = view * XMLoadFloat4x4(&m_proj);
     XMMATRIX ivp = XMMatrixInverse(nullptr, vp);
-    const XMMATRIX world = BuildSceneWorldMatrix(m_options);
+    XMMATRIX world = BuildSceneWorldMatrix(m_options);
+    if (m_meshlets) world = XMMatrixRotationY(m_meshYaw) * world;
 
     XMFLOAT4 lightDirection{0.4f, -1.f, 0.3f, 0.f};
     for (const SceneLight& light : m_options.Lights)

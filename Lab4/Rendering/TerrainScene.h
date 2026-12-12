@@ -25,15 +25,19 @@ public:
     void ToggleAdaptiveLod() { m_adaptiveLod = !m_adaptiveLod; }
     void ToggleFrustumCulling() { m_frustumCulling = !m_frustumCulling; }
     void ToggleLodColors() { m_lodColors = !m_lodColors; }
+    void ToggleWireframe() { m_wireframe = !m_wireframe; }
     void ToggleShadows() { m_shadowsEnabled = !m_shadowsEnabled; }
     bool AdaptiveLodEnabled() const { return m_adaptiveLod; }
     bool FrustumCullingEnabled() const { return m_frustumCulling; }
     bool LodColorsEnabled() const { return m_lodColors; }
+    bool WireframeEnabled() const { return m_wireframe; }
     bool ShadowsEnabled() const { return m_shadowsEnabled; }
     void SetAtmosphereMode(bool enabled) { m_atmosphereMode = enabled; }
     void ToggleAerialPerspective() { m_aerialPerspective = !m_aerialPerspective; }
     void ToggleAtmospherePreset() { m_dirtyAtmosphere = !m_dirtyAtmosphere; }
-    void AdjustAtmosphere(float rayleigh, float mie, float sunYaw);
+    void AdjustAtmosphere(float rayleigh, float mie);
+    void RotateSun(float azimuth, float elevation);
+    float SunElevation() const { return m_sunElevation; }
     bool AerialPerspectiveEnabled() const { return m_aerialPerspective; }
     bool DirtyAtmosphere() const { return m_dirtyAtmosphere; }
     uint32_t VisibleTileCount() const { return static_cast<uint32_t>(m_tiles.size()); }
@@ -65,9 +69,9 @@ private:
     {
         DirectX::XMFLOAT4X4 ViewProj{};
         DirectX::XMFLOAT4X4 LightViewProj{};
-        DirectX::XMFLOAT4X4 InvViewProj{};
+        DirectX::XMFLOAT4X4 ClipToWorldDirection{};
         DirectX::XMFLOAT4 EyeAndTerrainSize{};
-        DirectX::XMFLOAT4 SunDirection{};
+        DirectX::XMFLOAT4 DirectionToSun{};
         DirectX::XMFLOAT4 HeightAndTexel{};
         DirectX::XMFLOAT4 Atmosphere{}; // enabled, aerial perspective, Rayleigh, Mie
     };
@@ -104,16 +108,17 @@ private:
     uint32_t m_width = 1, m_height = 1;
     bool m_adaptiveLod = true;
     bool m_frustumCulling = true;
-    bool m_lodColors = false;
+    bool m_lodColors = false, m_wireframe = false;
     bool m_shadowsEnabled = true;
     bool m_atmosphereMode = false, m_aerialPerspective = true, m_dirtyAtmosphere = false;
-    float m_rayleigh = 1.f, m_mie = 1.f, m_sunYaw = 1.57f;
+    float m_rayleigh = 1.f, m_mie = 1.f;
+    float m_sunAzimuth = 0.f, m_sunElevation = DirectX::XMConvertToRadians(17.5f);
     uint32_t m_lodLevelMask = 0;
     float m_towerBase = 0.f;
     std::vector<Tile> m_tiles;
 
     Microsoft::WRL::ComPtr<ID3D12RootSignature> m_rootSignature;
-    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_pipeline;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_pipeline, m_wireframePipeline;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_shadowPipeline;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_boxPipeline, m_boxShadowPipeline;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_skyPipeline;

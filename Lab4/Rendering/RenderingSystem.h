@@ -18,13 +18,17 @@ class ParticleScene;
 class SceneRenderTarget;
 class TerrainScene;
 class TemporalAAPass;
+class DlssPass;
+class RayShadowScene;
+class MarchingCubesScene;
 
 class RenderingSystem
 {
 public:
     enum SceneMode : int { Lab1 = 0, Lab2 = 1, Lab3 = 2, Lab4 = 3, Lab5 = 4, Lab6 = 5,
-                           PostFX = 6, Terrain = 7, TemporalAA = 8, Atmosphere = 9 };
-    static constexpr int SceneModeCount = 10;
+                           PostFX = 6, Terrain = 7, TemporalAA = 8, Atmosphere = 9, RayShadows = 10,
+                           MeshDemoScene = 11, MarchingCubes = 12 };
+    static constexpr int SceneModeCount = 13;
 
     RenderingSystem();
     ~RenderingSystem();
@@ -61,14 +65,18 @@ public:
     void ToggleTerrainLod();
     void ToggleTerrainFrustumCulling();
     void ToggleTerrainLodColors();
+    void ToggleTerrainWireframe();
     void ToggleTerrainShadows();
     bool TerrainLodEnabled() const;
     bool TerrainFrustumCullingEnabled() const;
     bool TerrainLodColorsEnabled() const;
+    bool TerrainWireframeEnabled() const;
     bool TerrainShadowsEnabled() const;
     uint32_t TerrainVisibleTileCount() const;
     uint32_t TerrainLodLevelMask() const;
     void ToggleTemporalAA();
+    void ToggleDlss();
+    const wchar_t* DlssStatus() const { return m_dlssStatus.c_str(); }
     bool TemporalAAEnabled() const { return m_taaEnabled; }
     uint32_t TemporalAAFrames() const;
     void ToggleMotionVectors();
@@ -80,11 +88,21 @@ public:
     bool ReprojectionEnabled() const { return m_reproject; }
     void ToggleAerialPerspective();
     void ToggleAtmospherePreset();
-    void AdjustAtmosphere(float rayleigh, float mie, float sunYaw);
+    void AdjustAtmosphere(float rayleigh, float mie);
+    void RotateSun(float azimuth, float elevation);
+    float SunElevation() const;
     bool AerialPerspectiveEnabled() const;
     bool DirtyAtmosphere() const;
+    RayShadowScene* RayShadowsDemo() { return m_rayShadows.get(); }
+    DeferredScene* MeshDemo() { return m_meshDemo.get(); }
+    void ToggleMeshStorage();
+    const wchar_t* MeshStorageStatus() const { return m_meshStorageStatus.c_str(); }
+    std::wstring MarchingCubesStatus() const;
 
 private:
+    void EnableDlss();
+    void DisableDlss();
+    bool LoadMeshDemo(bool useDirectStorage, std::string* error);
     bool CreateDevice();
     bool CreateSwapChain();
     bool CreateBackBufferRTVs();
@@ -141,6 +159,10 @@ private:
     std::unique_ptr<ParticleScene> m_lab6;
     std::unique_ptr<TerrainScene> m_terrain;
     std::unique_ptr<TemporalAAPass> m_temporalAA;
+    std::unique_ptr<DlssPass> m_dlss;
+    std::unique_ptr<RayShadowScene> m_rayShadows;
+    std::unique_ptr<DeferredScene> m_meshDemo;
+    std::unique_ptr<MarchingCubesScene> m_marchingCubes;
     std::unique_ptr<SceneRenderTarget> m_sceneColor;
     std::unique_ptr<PostProcessPass> m_postProcess;
     static constexpr DXGI_FORMAT SceneColorFormat = DXGI_FORMAT_R16G16B16A16_FLOAT;
@@ -151,4 +173,6 @@ private:
     bool m_taaEnabled = true;
     bool m_showMotion=false, m_clampHistory=true, m_reproject=true;
     uint32_t m_taaJitterIndex = 0;
+    std::wstring m_dlssStatus = L"выкл";
+    std::wstring m_meshStorageStatus = L"обычная загрузка";
 };

@@ -1,4 +1,5 @@
 #include "ObjLoader.h"
+#include "DirectStorageReader.h"
 #include "AssetPath.h"
 
 #include <filesystem>
@@ -317,10 +318,19 @@ namespace
         }
     }
 
-    std::unordered_map<std::string, MtlEntry> LoadMtl(const fs::path& mtlPath, const fs::path& baseDir)
+    std::unordered_map<std::string, MtlEntry> LoadMtl(const fs::path& mtlPath, const fs::path& baseDir,
+                                                     DirectStorageReader* storage)
     {
         std::unordered_map<std::string, MtlEntry> result;
-        std::ifstream f(mtlPath);
+        std::ifstream file;
+        std::istringstream memory;
+        if (storage)
+        {
+            if (!fs::is_regular_file(mtlPath)) return result;
+            memory.str(storage->Read(mtlPath));
+        }
+        else file.open(mtlPath);
+        std::istream& f = storage ? static_cast<std::istream&>(memory) : file;
         if (!f) return result;
 
         std::string line, current;
@@ -671,17 +681,21 @@ namespace
     }
 }
 
-bool LoadObj(const std::string& path, MeshData& out, bool computeTangents)
+bool LoadObj(const std::string& path, MeshData& out, bool computeTangents, DirectStorageReader* storage)
 {
     const fs::path objPath = asset::Utf8Path(path);
     out = MeshData{};
-    if (TryLoadMeshCache(objPath, out, computeTangents))
+    if (!storage && TryLoadMeshCache(objPath, out, computeTangents))
     {
         MarkDisplacementSeams(out);
         return true;
     }
 
-    std::ifstream f(objPath);
+    std::ifstream file;
+    std::istringstream memory;
+    if (storage) memory.str(storage->Read(objPath));
+    else file.open(objPath);
+    std::istream& f = storage ? static_cast<std::istream&>(memory) : file;
     if (!f) return false;
 
     out = MeshData{};
@@ -756,7 +770,7 @@ bool LoadObj(const std::string& path, MeshData& out, bool computeTangents)
             while (ss >> token)
             {
                 const fs::path mtlPath = ResolveMtlPath(objPath, token);
-                auto loaded = LoadMtl(mtlPath, mtlPath.parent_path());
+                auto loaded = LoadMtl(mtlPath, mtlPath.parent_path(), storage);
                 materials.insert(loaded.begin(), loaded.end());
             }
             continue;
@@ -834,6 +848,6 @@ bool LoadObj(const std::string& path, MeshData& out, bool computeTangents)
     if (anyMissingNormals) ComputeMissingNormals(out);
     if (computeTangents) ComputeTangents(out);
     MarkDisplacementSeams(out);
-    TryWriteMeshCache(objPath, out, computeTangents);
+    if (!storage) TryWriteMeshCache(objPath, out, computeTangents);
     return true;
 }

@@ -16,6 +16,7 @@
 #include <vector>
 #include "GBuffer.h"
 #include "ShadowedScene.h"
+#include "MeshletPipeline.h"
 
 class DeferredScene : private ShadowedScene
 {
@@ -51,6 +52,8 @@ public:
         std::string MeshPath;
         bool EnableWater = false;
         bool EnableShadows = false;
+        bool EnableMeshPipeline = false;
+        bool UseDirectStorage = false;
         std::string DiffuseOverridePath;
         std::string NormalOverridePath;
         std::string DisplacementOverridePath;
@@ -95,6 +98,12 @@ public:
     void SetTemporalMode(bool enabled) { m_temporalMode = enabled; }
     void SetUnjitteredProjection(const DirectX::XMFLOAT4X4& projection) { m_unjitteredProjection=projection; }
     void ToggleAnimatedObject() { m_animateObject=!m_animateObject; }
+    MeshletPipeline& Meshlets() { return *m_meshlets; }
+    bool UsesDirectStorage() const { return m_options.UseDirectStorage; }
+    uint32_t StorageFileCount() const { return m_storageFiles; }
+    uint64_t StorageByteCount() const { return m_storageBytes; }
+    void RotateMeshModel();
+    MeshletPipeline::Bounds SelectedMeshletWorldBounds() const;
     void PrepareDepthForSampling(ID3D12GraphicsCommandList* cmdList)
     {
         if (m_gBuffer) m_gBuffer->TransitionDepthToRead(cmdList);
@@ -207,6 +216,8 @@ private:
     uint32_t m_srvStride = 0;
 
     std::vector<DrawItem> m_drawItems;
+    std::unique_ptr<MeshletPipeline> m_meshlets;
+    float m_meshYaw = 0.f;
 
     Microsoft::WRL::ComPtr<ID3D12Resource> m_passCB, m_lightCB;
     uint8_t* m_mappedPassCB = nullptr;
@@ -225,6 +236,8 @@ private:
     float m_time = 0.f;
     float m_objectTime=0.f, m_previousObjectOffset=0.f;
     bool m_temporalMode=false, m_animateObject=true, m_motionValid=false;
+    uint32_t m_storageFiles = 0;
+    uint64_t m_storageBytes = 0;
     int m_renderMode = RenderFeatureNormalMapping | RenderFeatureDisplacement;
     unsigned m_lightMask = 7;
     int m_shadowMode = 1; // 0 off, 1 PCF, 2 cascade colors, 3 single comparison

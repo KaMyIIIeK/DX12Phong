@@ -1,7 +1,9 @@
 #include "ImageLoader.h"
 #include "AssetPath.h"
+#include "DirectStorageReader.h"
 #include <filesystem>
 #include <fstream>
+#include <sstream>
 #include <algorithm>
 #include <cctype>
 #include <cstring>
@@ -13,9 +15,8 @@ using Microsoft::WRL::ComPtr;
 
 namespace
 {
-    bool LoadTga(const std::string& path, Image& out)
+    bool LoadTga(std::istream& f, Image& out)
     {
-        std::ifstream f(asset::Utf8Path(path), std::ios::binary);
         if (!f) return false;
 
         uint8_t hdr[18]{};
@@ -98,7 +99,7 @@ namespace
         return true;
     }
 
-    bool LoadWic(const std::string& path, Image& out)
+    bool LoadWic(const std::string& path, Image& out, std::string* bytes)
     {
         const HRESULT initResult = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         (void)initResult;
@@ -109,9 +110,17 @@ namespace
                 return false;
 
         ComPtr<IWICBitmapDecoder> decoder;
-        const std::wstring widePath = ToWide(path);
-        if (FAILED(factory->CreateDecoderFromFilename(widePath.c_str(), nullptr, GENERIC_READ,
-                WICDecodeMetadataCacheOnDemand, &decoder))) return false;
+        ComPtr<IWICStream> stream;
+        if (bytes)
+        {
+            if (bytes->empty() || FAILED(factory->CreateStream(&stream)) ||
+                FAILED(stream->InitializeFromMemory(reinterpret_cast<BYTE*>(bytes->data()),
+                    static_cast<DWORD>(bytes->size()))) ||
+                FAILED(factory->CreateDecoderFromStream(stream.Get(), nullptr,
+                    WICDecodeMetadataCacheOnDemand, &decoder))) return false;
+        }
+        else if (FAILED(factory->CreateDecoderFromFilename(ToWide(path).c_str(), nullptr, GENERIC_READ,
+                    WICDecodeMetadataCacheOnDemand, &decoder))) return false;
 
         ComPtr<IWICBitmapFrameDecode> frame;
         if (FAILED(decoder->GetFrame(0, &frame))) return false;
@@ -132,12 +141,29 @@ namespace
     }
 }
 
-bool LoadImage(const std::string& path, Image& out)
+bool LoadImage(const std::string& path, Image& out, DirectStorageReader* storage)
 {
     if (path.size() < 4) return false;
-    std::string ext = path.substr(path.find_last_of('.'));
+    std::string ext = asset::ToUtf8(asset::Utf8Path(path).extension());
     std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c){ return static_cast<char>(std::tolower(c)); });
+    std::string bytes;
+    if (storage)
+    {
+        if (!std::filesystem::is_regular_file(asset::Utf8Path(path))) return false;
+        bytes = storage->Read(asset::Utf8Path(path));
+    }
     if (ext == ".tga")
-        return LoadTga(path, out) || LoadWic(path, out);
-    return LoadWic(path, out);
+    {
+        if (storage)
+        {
+            std::istringstream memory(bytes, std::ios::binary);
+            if (LoadTga(memory, out)) return true;
+        }
+        else
+        {
+            std::ifstream file(asset::Utf8Path(path), std::ios::binary);
+            if (LoadTga(file, out)) return true;
+        }
+    }
+    return LoadWic(path, out, storage ? &bytes : nullptr);
 }

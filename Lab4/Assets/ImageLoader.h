@@ -10,4 +10,5 @@ struct Image
     std::vector<uint8_t> BGRA;
 };
 
-bool LoadImage(const std::string& path, Image& out);
+class DirectStorageReader;
+bool LoadImage(const std::string& path, Image& out, DirectStorageReader* storage = nullptr);

@@ -42,4 +42,6 @@ struct MeshData
     DirectX::XMFLOAT3 BoundsMax{-1e9f, -1e9f, -1e9f};
 };
 
-bool LoadObj(const std::string& path, MeshData& out, bool computeTangents = true);
+class DirectStorageReader;
+bool LoadObj(const std::string& path, MeshData& out, bool computeTangents = true,
+             DirectStorageReader* storage = nullptr);

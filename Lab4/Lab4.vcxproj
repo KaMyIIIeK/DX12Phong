@@ -67,6 +67,32 @@
       <AdditionalDependencies>d3d12.lib;dxgi.lib;d3dcompiler.lib;dxguid.lib;windowscodecs.lib;ole32.lib;user32.lib;gdi32.lib;%(AdditionalDependencies)</AdditionalDependencies>
     </Link>
   </ItemDefinitionGroup>
+  <PropertyGroup>
+    <DlssSdkDir Condition="'$(DlssSdkDir)' == ''">$(MSBuildProjectDirectory)\..\External\NVIDIA-DLSS</DlssSdkDir>
+    <NgxLibrary Condition="'$(Configuration)' == 'Debug'">nvsdk_ngx_d_dbg.lib</NgxLibrary>
+    <NgxLibrary Condition="'$(Configuration)' == 'Release'">nvsdk_ngx_d.lib</NgxLibrary>
+    <NgxLibraryPath>$(DlssSdkDir)\lib\Windows_x86_64\x64\$(NgxLibrary)</NgxLibraryPath>
+    <DlssRuntime>$(DlssSdkDir)\lib\Windows_x86_64\rel\nvngx_dlss.dll</DlssRuntime>
+    <EnableDlss Condition="Exists('$(DlssSdkDir)\include\nvsdk_ngx_helpers.h') And Exists('$(NgxLibraryPath)') And Exists('$(DlssRuntime)')">true</EnableDlss>
+    <DirectStorageSdkDir Condition="'$(DirectStorageSdkDir)' == ''">$(MSBuildProjectDirectory)\..\External\DirectStorage</DirectStorageSdkDir>
+    <DirectStorageBin>$(DirectStorageSdkDir)\native\bin\x64</DirectStorageBin>
+    <EnableDirectStorage Condition="Exists('$(DirectStorageSdkDir)\native\include\dstorage.h') And Exists('$(DirectStorageBin)\dstorage.dll') And Exists('$(DirectStorageBin)\dstoragecore.dll')">true</EnableDirectStorage>
+  </PropertyGroup>
+  <ItemDefinitionGroup Condition="'$(EnableDlss)' == 'true'">
+    <ClCompile>
+      <PreprocessorDefinitions>CG_HAS_DLSS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(DlssSdkDir)\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+    <Link>
+      <AdditionalDependencies>$(NgxLibraryPath);%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(EnableDirectStorage)' == 'true'">
+    <ClCompile>
+      <PreprocessorDefinitions>CG_HAS_DIRECTSTORAGE;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalIncludeDirectories>$(DirectStorageSdkDir)\native\include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+    </ClCompile>
+  </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="Core\main.cpp" />
     <ClCompile Include="Core\App.cpp" />
@@ -74,6 +100,7 @@
     <ClCompile Include="Core\Window.cpp" />
     <ClCompile Include="Assets\ImageLoader.cpp" />
     <ClCompile Include="Assets\ObjLoader.cpp" />
+    <ClCompile Include="Assets\DirectStorageReader.cpp" />
     <ClCompile Include="Rendering\RenderingSystem.cpp" />
     <ClCompile Include="Rendering\DeferredScene.cpp" />
     <ClCompile Include="Rendering\GBuffer.cpp" />
@@ -90,6 +117,7 @@
     <ClInclude Include="Core\Dx12Helpers.h" />
     <ClInclude Include="Assets\ImageLoader.h" />
     <ClInclude Include="Assets\ObjLoader.h" />
+    <ClInclude Include="Assets\DirectStorageReader.h" />
     <ClInclude Include="Rendering\RenderingSystem.h" />
     <ClInclude Include="Rendering\DeferredScene.h" />
     <ClInclude Include="Rendering\GBuffer.h" />
@@ -124,9 +152,11 @@
     <ClCompile Include="Rendering\PostProcessPass.cpp" />
     <ClCompile Include="Rendering\TerrainScene.cpp" />
     <ClCompile Include="Rendering\TemporalAAPass.cpp" />
+    <ClCompile Include="Rendering\DlssPass.cpp" />
     <ClInclude Include="Rendering\PostProcessPass.h" />
     <ClInclude Include="Rendering\TerrainScene.h" />
     <ClInclude Include="Rendering\TemporalAAPass.h" />
+    <ClInclude Include="Rendering\DlssPass.h" />
     <ClInclude Include="Rendering\ShadowedScene.h" />
   </ItemGroup>
   <ItemGroup>
@@ -140,5 +170,45 @@
     <None Include="Shaders\TemporalAA.hlsl" />
     <None Include="Meshes\**\*.obj;Meshes\**\*.mtl;Meshes\**\*.tga;Meshes\**\*.png" />
   </ItemGroup>
+  <ItemGroup>
+    <ClCompile Include="Rendering\RayShadowScene.cpp" />
+    <ClInclude Include="Rendering\RayShadowScene.h" />
+    <ClInclude Include="Rendering\AdvancedPipeline.h" />
+    <None Include="Shaders\RayShadow.hlsl" />
+    <ClCompile Include="Rendering\MeshletPipeline.cpp" />
+    <ClCompile Include="Rendering\MarchingCubesScene.cpp" />
+    <ClInclude Include="Rendering\MeshletPipeline.h" />
+    <ClInclude Include="Rendering\MarchingCubesScene.h" />
+    <ClInclude Include="Rendering\MarchingCubesTable.h" />
+    <None Include="Rendering\MarchingCubesTable.LICENSE.txt" />
+    <None Include="Shaders\MarchingCubes.hlsl" />
+    <AdvancedShader Include="Shaders\MarchingCubes.hlsl" Entry="MarchingCubesVS" Profile="vs_6_0" />
+    <AdvancedShader Include="Shaders\MarchingCubes.hlsl" Entry="MarchingCubesPS" Profile="ps_6_0" />
+    <None Include="Shaders\MeshletPipeline.hlsl" />
+    <AdvancedShader Include="Shaders\MeshletPipeline.hlsl" Entry="GeometryMS" Profile="ms_6_5" Dependencies="Shaders\DeferredScene.hlsl;Shaders\ShadowCommon.hlsl" />
+    <AdvancedShader Include="Shaders\MeshletPipeline.hlsl" Entry="MeshGeometryPS" Profile="ps_6_5" Dependencies="Shaders\DeferredScene.hlsl;Shaders\ShadowCommon.hlsl" />
+    <AdvancedShader Include="Shaders\RayShadow.hlsl" Entry="ShadowVS" Profile="vs_6_5" />
+    <AdvancedShader Include="Shaders\RayShadow.hlsl" Entry="ShadowPS" Profile="ps_6_5" />
+    <AdvancedShader Include="Shaders\RayShadow.hlsl" Entry="ShadowResolveVS" Profile="vs_6_5" />
+    <AdvancedShader Include="Shaders\RayShadow.hlsl" Entry="ShadowResolvePS" Profile="ps_6_5" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
+  <Target Name="CopyDlssRuntime" AfterTargets="Link" Condition="'$(EnableDlss)' == 'true'">
+    <Copy SourceFiles="$(DlssRuntime)" DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CopyDirectStorageRuntime" AfterTargets="Link" Condition="'$(EnableDirectStorage)' == 'true'">
+    <Copy SourceFiles="$(DirectStorageBin)\dstorage.dll;$(DirectStorageBin)\dstoragecore.dll"
+          DestinationFolder="$(OutDir)" SkipUnchangedFiles="true" />
+  </Target>
+  <Target Name="CompileAdvancedShaders" BeforeTargets="Link"
+          Inputs="%(AdvancedShader.FullPath);%(AdvancedShader.Dependencies)" Outputs="$(OutDir)%(AdvancedShader.Entry).cso">
+    <PropertyGroup>
+      <DxcDirectory>$([System.String]::Copy('$(WindowsSDK_ExecutablePath_x64)').Split(';').GetValue(0))</DxcDirectory>
+    </PropertyGroup>
+    <MakeDir Directories="$(OutDir)" />
+    <Exec Command="&quot;$(DxcDirectory)\dxc.exe&quot; -T %(AdvancedShader.Profile) -E %(AdvancedShader.Entry) -WX -Fo &quot;$(OutDir)%(AdvancedShader.Entry).cso&quot; &quot;%(AdvancedShader.FullPath)&quot;" />
+    <ItemGroup>
+      <FileWrites Include="$(OutDir)%(AdvancedShader.Entry).cso" />
+    </ItemGroup>
+  </Target>
 </Project>

@@ -18,7 +18,16 @@ obj/
 # Optional local external assets
 ExternalAssets/
 Lab4/ExternalAssets/
+/External/NVIDIA-DLSS/
+/External/DirectStorage/
 
 # OS/editor files
 .DS_Store
 Thumbs.db
+
+# Inspection copies; original archive remains in the lectures folder
+verification/reference/
+verification/baseline/
+verification/runtime/*.ppm
+verification/runtime_release/*.ppm
+verification/reference_runtime/*.ppm

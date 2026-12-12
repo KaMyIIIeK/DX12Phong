@@ -1,16 +1,22 @@
 #include "SceneRenderTarget.h"
 
+#include <algorithm>
+
 #include "Dx12Helpers.h"
 
 bool SceneRenderTarget::Initialize(
     ID3D12Device* device,
     uint32_t width,
     uint32_t height,
-    DXGI_FORMAT format)
+    DXGI_FORMAT format,
+    std::array<float, 4> clearColor,
+    bool allowUnorderedAccess)
 {
     m_width = width;
     m_height = height;
     m_format = format;
+    m_clearColor = clearColor;
+    m_allowUnorderedAccess = allowUnorderedAccess;
 
     D3D12_DESCRIPTOR_HEAP_DESC rtvDesc{};
     rtvDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
@@ -59,6 +65,16 @@ void SceneRenderTarget::TransitionToPixelShaderResource(ID3D12GraphicsCommandLis
     Transition(cmdList, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 }
 
+void SceneRenderTarget::TransitionToComputeRead(ID3D12GraphicsCommandList* cmdList)
+{
+    Transition(cmdList, D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE);
+}
+
+void SceneRenderTarget::TransitionToUnorderedAccess(ID3D12GraphicsCommandList* cmdList)
+{
+    Transition(cmdList, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
+}
+
 D3D12_CPU_DESCRIPTOR_HANDLE SceneRenderTarget::GetRtv() const
 {
     return m_rtvHeap->GetCPUDescriptorHandleForHeapStart();
@@ -73,7 +89,7 @@ void SceneRenderTarget::CreateResources(ID3D12Device* device)
 {
     D3D12_CLEAR_VALUE clear{};
     clear.Format = m_format;
-    clear.Color[0] = 0.18f; clear.Color[1] = 0.22f; clear.Color[2] = 0.33f; clear.Color[3] = 1.f;
+    std::copy(m_clearColor.begin(), m_clearColor.end(), clear.Color);
 
     auto heap = dx12::HeapProperties(D3D12_HEAP_TYPE_DEFAULT);
     auto desc = dx12::Texture2DDesc(
@@ -81,6 +97,7 @@ void SceneRenderTarget::CreateResources(ID3D12Device* device)
         m_height,
         m_format,
         D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET);
+    if (m_allowUnorderedAccess) desc.Flags |= D3D12_RESOURCE_FLAG_ALLOW_UNORDERED_ACCESS;
 
     dx12::ThrowIfFailed(
         device->CreateCommittedResource(

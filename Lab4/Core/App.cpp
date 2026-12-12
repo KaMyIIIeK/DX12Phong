@@ -3,6 +3,7 @@
 #include "Input.h"
 #include "RenderingSystem.h"
 #include "SceneProfiles.h"
+#include "RayShadowScene.h"
 
 #include <algorithm>
 #include <cmath>
@@ -53,9 +54,7 @@ bool App::Initialize(HINSTANCE instance, int showCommand)
         static_cast<uint32_t>(rc.right - rc.left), static_cast<uint32_t>(rc.bottom - rc.top)))
         return false;
 
-    ApplyCameraPreset(RenderingSystem::Lab1);
-    UpdateWindowTitle();
-    return true;
+    return SwitchLab(RenderingSystem::Terrain);
 }
 
 int App::Run()
@@ -110,17 +109,66 @@ void App::Update(float dt)
 
 void App::HandleHotkeys()
 {
-    if (JustPressed(m_input->IsKeyDown('1'), m_prev1)) SwitchLab(RenderingSystem::Lab1);
-    if (JustPressed(m_input->IsKeyDown('2'), m_prev2)) SwitchLab(RenderingSystem::Lab2);
-    if (JustPressed(m_input->IsKeyDown('3'), m_prev3)) SwitchLab(RenderingSystem::Lab3);
-    if (JustPressed(m_input->IsKeyDown('4'), m_prev4)) SwitchLab(RenderingSystem::Lab4);
-
-    if (JustPressed(m_input->IsKeyDown('5'), m_extraKeys[0])) SwitchLab(RenderingSystem::Lab5);
-    if (JustPressed(m_input->IsKeyDown('6'), m_extraKeys[1])) SwitchLab(RenderingSystem::Lab6);
-    if (JustPressed(m_input->IsKeyDown('7'), m_extraKeys[2])) SwitchLab(RenderingSystem::PostFX);
+    if (JustPressed(m_input->IsKeyDown('1'), m_prev1)) SwitchLab(RenderingSystem::Terrain);
+    if (JustPressed(m_input->IsKeyDown('2'), m_prev2)) SwitchLab(RenderingSystem::TemporalAA);
+    if (JustPressed(m_input->IsKeyDown('3'), m_prev3)) SwitchLab(RenderingSystem::Atmosphere);
+    if (JustPressed(m_input->IsKeyDown('4'), m_prev4)) SwitchLab(RenderingSystem::RayShadows);
+    if (JustPressed(m_input->IsKeyDown('5'), m_extraKeys[0])) SwitchLab(RenderingSystem::MeshDemoScene);
     if (JustPressed(m_input->IsKeyDown('8'), m_extraKeys[10])) SwitchLab(RenderingSystem::Terrain);
     if (JustPressed(m_input->IsKeyDown('9'), m_extraKeys[11])) SwitchLab(RenderingSystem::TemporalAA);
     if (JustPressed(m_input->IsKeyDown('0'), m_extraKeys[15])) SwitchLab(RenderingSystem::Atmosphere);
+    if (JustPressed(m_input->IsKeyDown(VK_F4), m_extraKeys[1])) SwitchLab(RenderingSystem::RayShadows);
+    if (JustPressed(m_input->IsKeyDown(VK_F5), m_extraKeys[2])) SwitchLab(RenderingSystem::MeshDemoScene);
+
+    const bool shadowMode = JustPressed(m_input->IsKeyDown('H'), m_rayKeys[0]);
+    const bool shadowView = JustPressed(m_input->IsKeyDown('V'), m_rayKeys[1]);
+    const bool smallerLight = JustPressed(m_input->IsKeyDown('J'), m_rayKeys[2]);
+    const bool largerLight = JustPressed(m_input->IsKeyDown('K'), m_rayKeys[3]);
+    const bool filterShadow = JustPressed(m_input->IsKeyDown('F'), m_rayKeys[4]);
+    const bool moveBlocker = JustPressed(m_input->IsKeyDown('X'), m_rayKeys[5]);
+    if (m_renderer->GetSceneMode() == RenderingSystem::RayShadows)
+    {
+        auto* demo = m_renderer->RayShadowsDemo();
+        if (shadowMode) demo->CycleMode();
+        if (shadowView) demo->CycleView();
+        if (smallerLight) demo->ChangeRadius(-0.4f);
+        if (largerLight) demo->ChangeRadius(0.4f);
+        if (filterShadow) demo->ToggleFilter();
+        if (moveBlocker) demo->MoveBlocker();
+        return;
+    }
+
+    const bool geometryMode = JustPressed(m_input->IsKeyDown('Z'), m_meshKeys[0]);
+    const bool meshColors = JustPressed(m_input->IsKeyDown('V'), m_meshKeys[1]);
+    const bool meshSingle = JustPressed(m_input->IsKeyDown('B'), m_meshKeys[2]);
+    const bool previousMeshlet = JustPressed(m_input->IsKeyDown('J'), m_meshKeys[3]);
+    const bool nextMeshlet = JustPressed(m_input->IsKeyDown('K'), m_meshKeys[4]);
+    const bool rotateMesh = JustPressed(m_input->IsKeyDown('R'), m_meshKeys[5]);
+    if (m_renderer->GetSceneMode() == RenderingSystem::MeshDemoScene)
+    {
+        auto* demo = m_renderer->MeshDemo();
+        auto& meshlets = demo->Meshlets();
+        if (geometryMode) meshlets.TogglePath();
+        if (meshColors) meshlets.ToggleColors();
+        if (meshSingle)
+        {
+            meshlets.ToggleSingle();
+            if (meshlets.Single()) FocusSelectedMeshlet();
+            else ApplyCameraPreset(RenderingSystem::MeshDemoScene);
+        }
+        if (meshlets.Single() && (previousMeshlet || nextMeshlet))
+        {
+            meshlets.Step(nextMeshlet ? 1 : -1);
+            FocusSelectedMeshlet();
+        }
+        if (rotateMesh)
+        {
+            demo->RotateMeshModel();
+            if (meshlets.Single()) FocusSelectedMeshlet();
+        }
+        return;
+    }
+
     if (JustPressed(m_input->IsKeyDown('P'), m_extraKeys[3])) m_renderer->CyclePostProcessMode();
     if (JustPressed(m_input->IsKeyDown('G'), m_extraKeys[4])) m_renderer->CycleColorMode();
     if (JustPressed(m_input->IsKeyDown('H'), m_extraKeys[5]))
@@ -134,6 +182,7 @@ void App::HandleHotkeys()
     if (JustPressed(m_input->IsKeyDown('B'), m_extraKeys[9])) m_renderer->DropCage();
     if (m_renderer->GetSceneMode() == RenderingSystem::Terrain)
     {
+        if (geometryMode) m_renderer->ToggleTerrainWireframe();
         if (JustPressed(m_input->IsKeyDown('L'), m_extraKeys[12])) m_renderer->ToggleTerrainLod();
         if (JustPressed(m_input->IsKeyDown('V'), m_extraKeys[13])) m_renderer->ToggleTerrainLodColors();
     }
@@ -156,12 +205,10 @@ void App::HandleHotkeys()
     {
         if (JustPressed(m_input->IsKeyDown('C'), m_extraKeys[16])) m_renderer->ToggleAtmospherePreset();
         if (JustPressed(m_input->IsKeyDown('V'), m_extraKeys[17])) m_renderer->ToggleAerialPerspective();
-        if (JustPressed(m_input->IsKeyDown('J'), m_extraKeys[18])) m_renderer->AdjustAtmosphere(-.2f,0.f,0.f);
-        if (JustPressed(m_input->IsKeyDown('K'), m_extraKeys[19])) m_renderer->AdjustAtmosphere(.2f,0.f,0.f);
-        if (JustPressed(m_input->IsKeyDown('U'), m_extraKeys[20])) m_renderer->AdjustAtmosphere(0.f,-.2f,0.f);
-        if (JustPressed(m_input->IsKeyDown('I'), m_extraKeys[21])) m_renderer->AdjustAtmosphere(0.f,.2f,0.f);
-        if (JustPressed(m_input->IsKeyDown(VK_LEFT), m_extraKeys[22])) m_renderer->AdjustAtmosphere(0.f,0.f,-.15f);
-        if (JustPressed(m_input->IsKeyDown(VK_RIGHT), m_extraKeys[23])) m_renderer->AdjustAtmosphere(0.f,0.f,.15f);
+        if (JustPressed(m_input->IsKeyDown('J'), m_extraKeys[18])) m_renderer->AdjustAtmosphere(-.2f, 0.f);
+        if (JustPressed(m_input->IsKeyDown('K'), m_extraKeys[19])) m_renderer->AdjustAtmosphere(.2f, 0.f);
+        if (JustPressed(m_input->IsKeyDown('U'), m_extraKeys[20])) m_renderer->AdjustAtmosphere(0.f, -.2f);
+        if (JustPressed(m_input->IsKeyDown('I'), m_extraKeys[21])) m_renderer->AdjustAtmosphere(0.f, .2f);
     }
 
     if (m_renderer->GetSceneMode() == RenderingSystem::Lab4 ||
@@ -247,6 +294,21 @@ void App::ApplyCameraPreset(int lab)
     }
 }
 
+void App::FocusSelectedMeshlet()
+{
+    const auto bounds = m_renderer->MeshDemo()->SelectedMeshletWorldBounds();
+    m_yaw = 0.60f;
+    m_pitch = -0.48f;
+    const float distance = std::max(0.18f, bounds.Radius * 3.2f);
+    m_camPos = {
+        bounds.Center.x - distance * std::sin(m_yaw) * std::cos(m_pitch),
+        bounds.Center.y - distance * std::sin(m_pitch),
+        bounds.Center.z - distance * std::cos(m_yaw) * std::cos(m_pitch)
+    };
+    m_moveSpeed = std::max(0.08f, bounds.Radius);
+    m_renderer->SetProjectionClipRange(std::max(0.005f, bounds.Radius * 0.015f), 100.f);
+}
+
 bool App::SwitchLab(int lab)
 {
     std::string error;
@@ -256,6 +318,8 @@ bool App::SwitchLab(int lab)
         return false;
     }
     ApplyCameraPreset(lab);
+    if (lab == RenderingSystem::MeshDemoScene && m_renderer->MeshDemo()->Meshlets().Single())
+        FocusSelectedMeshlet();
     UpdateWindowTitle();
     return true;
 }
@@ -302,19 +366,38 @@ void App::UpdateWindowTitle()
         swprintf_s(title, L"Постобработка | P: эффект %s | G: цвет %s",
             m_renderer->PostProcessModeName(), m_renderer->ColorModeName());
     if (m_renderer->GetSceneMode() == RenderingSystem::Terrain)
-        swprintf_s(title, L"Лаба 1 — ландшафт | L: детализация %s | F: отсев %s | V: цвета LOD %s | H: тени %s | тайлов %u",
+        swprintf_s(title, L"Лаба 1 — ландшафт | L: детализация %s | F: отсев %s | V: цвета LOD %s | H: тени %s | Z: сетка %s | тайлов %u",
             m_renderer->TerrainLodEnabled()?L"ВКЛ":L"ВЫКЛ",
             m_renderer->TerrainFrustumCullingEnabled()?L"ВКЛ":L"ВЫКЛ",
             m_renderer->TerrainLodColorsEnabled()?L"ВКЛ":L"ВЫКЛ",
             m_renderer->TerrainShadowsEnabled()?L"ВКЛ":L"ВЫКЛ",
+            m_renderer->TerrainWireframeEnabled()?L"ВКЛ":L"ВЫКЛ",
             m_renderer->TerrainVisibleTileCount());
     if (m_renderer->GetSceneMode() == RenderingSystem::TemporalAA)
-        swprintf_s(title, L"Лаба 2 — TAA | Y: сглаживание %s | V: векторы %s | C: защита истории %s | R: перепроекция %s | X: движение куба | FPS %.1f",
+        swprintf_s(title, L"Лаба 2 — TAA | F6: DLSS %s | Y: TAA %s | V: векторы %s | C: защита истории %s | R: перепроекция %s | X: движение куба | FPS %.1f",
+            m_renderer->DlssStatus(),
             m_renderer->TemporalAAEnabled()?L"ВКЛ":L"ВЫКЛ",m_renderer->MotionVectorsVisible()?L"ВКЛ":L"ВЫКЛ",
             m_renderer->HistoryClampEnabled()?L"ВКЛ":L"ВЫКЛ",m_renderer->ReprojectionEnabled()?L"ВКЛ":L"ВЫКЛ",m_framesPerSecond);
     if (m_renderer->GetSceneMode() == RenderingSystem::Atmosphere)
-        swprintf_s(title,L"Лаба 3 — атмосфера | C: воздух %s | V: дымка %s | J/K: Рэлея -/+ | U/I: Ми -/+ | стрелки: солнце",
+        swprintf_s(title,L"Лаба 3 — атмосфера | ←/→: азимут | ↑/↓: высота %.1f° | C: воздух %s | V: дымка %s | J/K: Рэлея -/+ | U/I: Ми -/+",
+            XMConvertToDegrees(m_renderer->SunElevation()),
             m_renderer->DirtyAtmosphere()?L"грязный":L"чистый",m_renderer->AerialPerspectiveEnabled()?L"ВКЛ":L"ВЫКЛ");
+    if (m_renderer->GetSceneMode() == RenderingSystem::RayShadows)
+    {
+        m_window->SetTitle(m_renderer->RayShadowsDemo()->Status().c_str());
+        return;
+    }
+    if (m_renderer->GetSceneMode() == RenderingSystem::MeshDemoScene)
+    {
+        const auto meshTitle = m_renderer->MeshDemo()->Meshlets().Status() + L" | F7: " + m_renderer->MeshStorageStatus();
+        m_window->SetTitle(meshTitle.c_str());
+        return;
+    }
+    if (m_renderer->GetSceneMode() == RenderingSystem::MarchingCubes)
+    {
+        m_window->SetTitle(m_renderer->MarchingCubesStatus().c_str());
+        return;
+    }
     m_window->SetTitle(title);
 }
 
@@ -330,6 +413,42 @@ LRESULT App::HandleWindowMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
     switch (msg)
     {
     case WM_KEYDOWN:
+    {
+        constexpr LPARAM previousKeyStateBit = 1L << 30;
+        if (wparam == '6' && m_renderer)
+        {
+            if ((lparam & previousKeyStateBit) == 0) SwitchLab(RenderingSystem::MarchingCubes);
+            return 0;
+        }
+        if (wparam == VK_F7 && m_renderer && m_renderer->GetSceneMode() == RenderingSystem::MeshDemoScene)
+        {
+            if ((lparam & previousKeyStateBit) == 0) m_renderer->ToggleMeshStorage();
+            return 0;
+        }
+        if (wparam == VK_F6 && m_renderer && m_renderer->GetSceneMode() == RenderingSystem::TemporalAA)
+        {
+            if ((lparam & previousKeyStateBit) == 0) m_renderer->ToggleDlss();
+            return 0;
+        }
+        const bool horizontalArrow = wparam == VK_LEFT || wparam == VK_RIGHT;
+        const bool verticalArrow = wparam == VK_UP || wparam == VK_DOWN;
+        if ((horizontalArrow || verticalArrow) &&
+            m_renderer && m_renderer->GetSceneMode() == RenderingSystem::Atmosphere)
+        {
+            // Consume a key-down even when key-up arrives before the next frame.
+            if ((lparam & previousKeyStateBit) == 0)
+            {
+                constexpr float azimuthStep = .15f;
+                constexpr float elevationStep = XMConvertToRadians(4.f);
+                if (horizontalArrow)
+                    m_renderer->RotateSun(wparam == VK_LEFT ? -azimuthStep : azimuthStep, 0.f);
+                else
+                    m_renderer->RotateSun(0.f, wparam == VK_UP ? elevationStep : -elevationStep);
+            }
+            return 0;
+        }
+    }
+        [[fallthrough]];
     case WM_SYSKEYDOWN:
         if (m_input) m_input->SetKeyDown(wparam, true);
         return 0;
