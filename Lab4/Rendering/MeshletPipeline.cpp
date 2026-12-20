@@ -278,7 +278,7 @@ std::wstring MeshletPipeline::Status() const
 {
     wchar_t result[350]{};
     swprintf_s(result,
-        L"ЛР 5 — The Twins | Z: %s | V: цвет %s | B: %s | J/K: блок | R: поворот | Vtx %u, Tri %u, Meshlets %zu (%u неполных)",
+        L"ЛР 5 — Mesh Pipeline | Z: %s | V: цвет %s | B: %s | J/K: блок | R: поворот | Vtx %u, Tri %u, Meshlets %zu (%u неполных)",
         m_enabled ? L"Mesh" : L"VS", m_enabled && m_colors ? L"блоков" : L"материала", m_single ? L"один" : L"все",
         m_verticesCount, m_trianglesCount, m_bounds.size(), m_partialCount);
     std::wstring title = result;
