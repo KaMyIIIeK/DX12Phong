@@ -20,7 +20,7 @@ public:
                         const DirectX::XMFLOAT3& eye,
                         D3D12_CPU_DESCRIPTOR_HANDLE outputRtv,
                         D3D12_VIEWPORT viewport,
-                        D3D12_RECT scissor);
+                        D3D12_RECT scissor, float dt);
 
     void ToggleAdaptiveLod() { m_adaptiveLod = !m_adaptiveLod; }
     void ToggleFrustumCulling() { m_frustumCulling = !m_frustumCulling; }
@@ -83,6 +83,8 @@ private:
                    std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>>& uploads);
     bool BuildBox(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList,
                   std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>>& uploads);
+    void BuildBanana(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList,
+                     std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>>& uploads);
     bool BuildHeightMap(ID3D12Device* device, ID3D12GraphicsCommandList* cmdList,
                         std::vector<Microsoft::WRL::ComPtr<ID3D12Resource>>& uploads);
     bool BuildConstantBuffer(ID3D12Device* device);
@@ -90,6 +92,7 @@ private:
     void BuildShadowMap(ID3D12Device* device);
     void DrawShadowMap(ID3D12GraphicsCommandList* cmdList);
     void DrawTower(ID3D12GraphicsCommandList* cmdList, bool shadowPass);
+    void DrawBanana(ID3D12GraphicsCommandList* cmdList, bool shadowPass);
     void SelectTiles(const DirectX::XMFLOAT4X4& viewProj, const DirectX::XMFLOAT3& eye, bool cull);
     void SelectNode(float x, float z, float size, uint32_t level,
                     const struct Frustum& frustum, const DirectX::XMFLOAT3& eye, bool cull);
@@ -115,15 +118,18 @@ private:
     float m_sunAzimuth = 0.f, m_sunElevation = DirectX::XMConvertToRadians(17.5f);
     uint32_t m_lodLevelMask = 0;
     float m_towerBase = 0.f;
+    float m_bananaPhase = 0.f;
     std::vector<Tile> m_tiles;
 
     Microsoft::WRL::ComPtr<ID3D12RootSignature> m_rootSignature;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_pipeline, m_wireframePipeline;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_shadowPipeline;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_boxPipeline, m_boxShadowPipeline;
+    Microsoft::WRL::ComPtr<ID3D12PipelineState> m_bananaPipeline;
     Microsoft::WRL::ComPtr<ID3D12PipelineState> m_skyPipeline;
     Microsoft::WRL::ComPtr<ID3DBlob> m_vs, m_ps, m_shadowVS;
     Microsoft::WRL::ComPtr<ID3DBlob> m_boxVS, m_boxPS, m_boxShadowVS;
+    Microsoft::WRL::ComPtr<ID3DBlob> m_bananaPS;
     Microsoft::WRL::ComPtr<ID3DBlob> m_skyVS, m_skyPS;
     Microsoft::WRL::ComPtr<ID3D12Resource> m_vertexBuffer, m_indexBuffer;
     D3D12_VERTEX_BUFFER_VIEW m_vbv{};
@@ -132,6 +138,9 @@ private:
     Microsoft::WRL::ComPtr<ID3D12Resource> m_boxVertexBuffer, m_boxIndexBuffer;
     D3D12_VERTEX_BUFFER_VIEW m_boxVbv{};
     D3D12_INDEX_BUFFER_VIEW m_boxIbv{};
+    Microsoft::WRL::ComPtr<ID3D12Resource> m_bananaVertexBuffer, m_bananaIndexBuffer;
+    D3D12_VERTEX_BUFFER_VIEW m_bananaVbv{};
+    D3D12_INDEX_BUFFER_VIEW m_bananaIbv{};
 
     Microsoft::WRL::ComPtr<ID3D12Resource> m_heightMap;
     Microsoft::WRL::ComPtr<ID3D12DescriptorHeap> m_srvHeap;

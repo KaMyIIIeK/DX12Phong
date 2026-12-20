@@ -205,9 +205,16 @@ struct BoxOut
     float3 Local : TEXCOORD2;
 };
 
+float3 RotateObject(float3 v)
+{
+    float s, c;
+    sincos(gTileFlags.z, s, c);
+    return float3(c*v.x + s*v.z, v.y, -s*v.x + c*v.z);
+}
+
 float3 BoxWorld(float3 position)
 {
-    return position * float3(gTile.w, gTileFlags.x, gTileFlags.y) + gTile.xyz;
+    return RotateObject(position * float3(gTile.w, gTileFlags.x, gTileFlags.y)) + gTile.xyz;
 }
 
 BoxOut BoxVS(BoxIn input)
@@ -215,7 +222,7 @@ BoxOut BoxVS(BoxIn input)
     BoxOut output;
     output.World = BoxWorld(input.Position);
     output.Position = mul(float4(output.World, 1.0f), gViewProj);
-    output.Normal = input.Normal;
+    output.Normal = RotateObject(input.Normal);
     output.Local = input.Position;
     return output;
 }
@@ -238,4 +245,23 @@ float4 BoxPS(BoxOut input) : SV_Target
     const float fog = saturate((distance(input.World, gEyeAndTerrainSize.xyz)-260.0f)/430.0f);
     const float3 lit = albedo*diffuse + float3(0.035,0.045,0.055);
     return float4(gAtmosphere.x>0.5f ? AerialPerspective(lit,input.World) : lerp(lit,float3(0.30,0.43,0.58),fog),1.0f);
+}
+
+float4 BananaPS(BoxOut input) : SV_Target
+{
+    const float3 normal = normalize(input.Normal);
+    const float3 light = gDirectionToSun.xyz;
+    const float visibility = TerrainShadow(input.World, normal);
+    const float stem = 1.f - smoothstep(-0.88f, -0.75f, input.Local.x);
+    const float tip = smoothstep(0.82f, 0.87f, input.Local.x);
+    const float3 peel = lerp(float3(0.82f, 0.37f, 0.015f), float3(1.f, 0.82f, 0.065f),
+                            smoothstep(-0.5f, 0.08f, input.Local.y));
+    const float3 albedo = lerp(lerp(peel, float3(0.19f, 0.25f, 0.035f), stem),
+                               float3(0.12f, 0.055f, 0.012f), tip);
+    const float3 view = normalize(gEyeAndTerrainSize.xyz - input.World);
+    const float facing = saturate(dot(normal, light));
+    const float sheen = pow(saturate(dot(normal, normalize(light + view))), 24.f);
+    const float3 lit = albedo * (0.30f + 0.95f * facing * visibility) + 0.18f * sheen * facing * visibility;
+    const float fog = saturate((distance(input.World, gEyeAndTerrainSize.xyz) - 260.f) / 430.f);
+    return float4(lerp(lit, float3(0.30f, 0.43f, 0.58f), fog), 1.f);
 }

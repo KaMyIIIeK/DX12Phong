@@ -46,7 +46,7 @@ DirectStorageReader::DirectStorageReader() : m_runtime(std::make_unique<Runtime>
     desc.SourceType = DSTORAGE_REQUEST_SOURCE_FILE;
     desc.Capacity = 512;
     desc.Priority = DSTORAGE_PRIORITY_NORMAL;
-    desc.Name = "Sponza asset reads";
+    desc.Name = "Mesh demo asset reads";
     dx12::ThrowIfFailed(runtime.factory->CreateQueue(&desc, IID_PPV_ARGS(&runtime.queue)), "DirectStorage queue");
     dx12::ThrowIfFailed(runtime.factory->CreateStatusArray(1, "Asset read result",
         IID_PPV_ARGS(&runtime.status)), "DirectStorage status array");

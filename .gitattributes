@@ -1,0 +1,13 @@
+# Keep Visual Studio source and project files consistent on checkout.
+*.c        text eol=crlf
+*.cc       text eol=crlf
+*.cpp      text eol=crlf
+*.h        text eol=crlf
+*.hpp      text eol=crlf
+*.hlsl     text eol=crlf
+*.hlsli    text eol=crlf
+*.vcxproj  text eol=crlf
+*.filters  text eol=crlf
+*.sln      text eol=crlf
+*.props    text eol=crlf
+*.targets  text eol=crlf

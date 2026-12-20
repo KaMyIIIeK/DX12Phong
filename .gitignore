@@ -18,6 +18,7 @@ obj/
 # Optional local external assets
 ExternalAssets/
 Lab4/ExternalAssets/
+/Lab4/Models/Lab5/TheTwins/
 /External/NVIDIA-DLSS/
 /External/DirectStorage/
 

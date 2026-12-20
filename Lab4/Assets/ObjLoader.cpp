@@ -462,7 +462,7 @@ namespace
     constexpr uint32_t kMeshCacheVersion = 7;
 
     template<class T>
-    bool ReadPod(std::ifstream& f, T& value)
+    bool ReadPod(std::istream& f, T& value)
     {
         f.read(reinterpret_cast<char*>(&value), sizeof(T));
         return static_cast<bool>(f);
@@ -492,7 +492,7 @@ namespace
         return true;
     }
 
-    bool ReadString(std::ifstream& f, std::string& s)
+    bool ReadString(std::istream& f, std::string& s)
     {
         uint32_t size = 0;
         if (!ReadPod(f, size) || size > (1u << 20)) return false;
@@ -508,15 +508,8 @@ namespace
         if (size) f.write(s.data(), size);
     }
 
-    bool TryLoadMeshCache(const fs::path& objPath, MeshData& mesh, bool requireTangents)
+    bool ReadMeshCache(std::istream& f, const fs::path& objPath, MeshData& mesh, bool requireTangents)
     {
-        fs::path cachePath = objPath;
-        cachePath += L".cgcache";
-        if (!CacheIsCurrent(cachePath, objPath)) return false;
-
-        std::ifstream f(cachePath, std::ios::binary);
-        if (!f) return false;
-
         uint64_t magic = 0;
         uint32_t version = 0;
         uint32_t cacheHasTangents = 0;
@@ -555,6 +548,33 @@ namespace
         for (auto& p : mesh.NormalPaths) if (!p.empty()) p = ResolveTexturePath(baseDir, p);
         for (auto& p : mesh.DisplacementPaths) if (!p.empty()) p = ResolveTexturePath(baseDir, p);
         return !mesh.Vertices.empty() && !mesh.Indices.empty();
+    }
+
+    bool TryLoadMeshCache(const fs::path& objPath, MeshData& mesh, bool requireTangents,
+                          DirectStorageReader* storage)
+    {
+        fs::path cachePath = objPath;
+        cachePath += L".cgcache";
+        if (!CacheIsCurrent(cachePath, objPath)) return false;
+
+        if (!storage)
+        {
+            std::ifstream file(cachePath, std::ios::binary);
+            return ReadMeshCache(file, objPath, mesh, requireTangents);
+        }
+
+        // A missing, outdated or unreadable cache can always be rebuilt from the OBJ.
+        std::string bytes;
+        try
+        {
+            bytes = storage->Read(cachePath);
+        }
+        catch (const std::runtime_error&)
+        {
+            return false;
+        }
+        std::istringstream memory(bytes, std::ios::binary);
+        return ReadMeshCache(memory, objPath, mesh, requireTangents);
     }
 
     void TryWriteMeshCache(const fs::path& objPath, const MeshData& mesh, bool hasTangents)
@@ -681,13 +701,14 @@ namespace
     }
 }
 
-bool LoadObj(const std::string& path, MeshData& out, bool computeTangents, DirectStorageReader* storage)
+bool LoadObj(const std::string& path, MeshData& out, bool computeTangents,
+             DirectStorageReader* storage, bool markDisplacementSeams)
 {
     const fs::path objPath = asset::Utf8Path(path);
     out = MeshData{};
-    if (!storage && TryLoadMeshCache(objPath, out, computeTangents))
+    if (TryLoadMeshCache(objPath, out, computeTangents, storage))
     {
-        MarkDisplacementSeams(out);
+        if (markDisplacementSeams) MarkDisplacementSeams(out);
         return true;
     }
 
@@ -847,7 +868,7 @@ bool LoadObj(const std::string& path, MeshData& out, bool computeTangents, Direc
 
     if (anyMissingNormals) ComputeMissingNormals(out);
     if (computeTangents) ComputeTangents(out);
-    MarkDisplacementSeams(out);
-    if (!storage) TryWriteMeshCache(objPath, out, computeTangents);
+    if (markDisplacementSeams) MarkDisplacementSeams(out);
+    TryWriteMeshCache(objPath, out, computeTangents);
     return true;
 }

@@ -60,6 +60,7 @@ bool TerrainScene::Initialize(ID3D12Device* device, ID3D12CommandQueue* queue,
     if (!BuildGrid(device, list.Get(), uploads) || !BuildBox(device, list.Get(), uploads) ||
         !BuildHeightMap(device, list.Get(), uploads))
         return false;
+    BuildBanana(device, list.Get(), uploads);
     dx12::ExecuteAndWait(device, queue, list.Get());
     BuildDepth(device);
     BuildShadowMap(device);
@@ -77,6 +78,9 @@ void TerrainScene::Shutdown()
     m_boxVertexBuffer.Reset(); m_boxIndexBuffer.Reset();
     m_boxPipeline.Reset(); m_boxShadowPipeline.Reset();
     m_boxVS.Reset(); m_boxPS.Reset(); m_boxShadowVS.Reset();
+    m_bananaVertexBuffer.Reset(); m_bananaIndexBuffer.Reset();
+    m_bananaPipeline.Reset(); m_bananaPS.Reset();
+    m_bananaPhase = 0.f;
     m_skyPipeline.Reset(); m_skyVS.Reset(); m_skyPS.Reset();
     m_pipeline.Reset(); m_wireframePipeline.Reset(); m_rootSignature.Reset(); m_vs.Reset(); m_ps.Reset();
     m_tiles.clear();
@@ -133,6 +137,7 @@ bool TerrainScene::BuildShaders()
         && compile("TerrainShadowVS", "vs_5_0", m_shadowVS)
         && compile("BoxVS", "vs_5_0", m_boxVS) && compile("BoxPS", "ps_5_0", m_boxPS)
         && compile("BoxShadowVS", "vs_5_0", m_boxShadowVS)
+        && compile("BananaPS", "ps_5_0", m_bananaPS)
         && compile("SkyVS", "vs_5_0", m_skyVS) && compile("SkyPS", "ps_5_0", m_skyPS);
 }
 
@@ -181,6 +186,8 @@ bool TerrainScene::BuildPipeline(ID3D12Device* device, DXGI_FORMAT outputFormat)
     pso.NumRenderTargets = 1; pso.RTVFormats[0] = outputFormat;
     pso.RasterizerState.DepthBias = 0; pso.RasterizerState.SlopeScaledDepthBias = 0.f;
     if (FAILED(device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_boxPipeline)))) return false;
+    pso.PS = dx12::ShaderBytecode(m_bananaPS.Get());
+    if (FAILED(device->CreateGraphicsPipelineState(&pso, IID_PPV_ARGS(&m_bananaPipeline)))) return false;
     pso.VS = dx12::ShaderBytecode(m_boxShadowVS.Get()); pso.PS = {};
     pso.NumRenderTargets = 0; pso.RTVFormats[0] = DXGI_FORMAT_UNKNOWN;
     pso.RasterizerState.DepthBias = 128; pso.RasterizerState.SlopeScaledDepthBias = 1.5f;
@@ -233,6 +240,73 @@ bool TerrainScene::BuildBox(ID3D12Device* device, ID3D12GraphicsCommandList* lis
     m_boxVbv={m_boxVertexBuffer->GetGPUVirtualAddress(),sizeof(vertices),sizeof(BoxVertex)};
     m_boxIbv={m_boxIndexBuffer->GetGPUVirtualAddress(),sizeof(indices),DXGI_FORMAT_R32_UINT};
     return true;
+}
+
+void TerrainScene::BuildBanana(ID3D12Device* device, ID3D12GraphicsCommandList* list,
+                               std::vector<ComPtr<ID3D12Resource>>& uploads)
+{
+    constexpr uint32_t rings = 41;
+    constexpr uint32_t sides = 20;
+    // Sweep a tapered, slightly ridged cross-section along a curved centerline.
+    const auto surface = [](float t, float around) {
+        const float arc = -1.16f + 2.20f * t;
+        const float body = std::pow(std::max(0.f, std::sin(t * XM_PI)), 0.68f);
+        const float radius = (0.023f + 0.148f * body) * (1.f + 0.07f * std::cos(5.f * around));
+        const float radial = 1.f + radius * std::cos(around);
+        return XMVectorSet(radial * std::sin(arc), 0.68f - radial * std::cos(arc),
+                           radius * std::sin(around), 0.f);
+    };
+
+    std::vector<BoxVertex> vertices;
+    std::vector<uint32_t> indices;
+    vertices.reserve(rings * sides + 2);
+    indices.reserve((rings - 1) * sides * 6 + sides * 6);
+    for (uint32_t ring = 0; ring < rings; ++ring)
+    {
+        const float t = static_cast<float>(ring) / (rings - 1);
+        for (uint32_t side = 0; side < sides; ++side)
+        {
+            const float angle = XM_2PI * side / sides;
+            const auto tangent = surface(std::min(1.f, t + 0.002f), angle)
+                               - surface(std::max(0.f, t - 0.002f), angle);
+            const auto around = surface(t, angle + 0.002f) - surface(t, angle - 0.002f);
+            BoxVertex vertex{};
+            XMStoreFloat3(&vertex.Position, surface(t, angle));
+            XMStoreFloat3(&vertex.Normal, XMVector3Normalize(XMVector3Cross(tangent, around)));
+            vertices.push_back(vertex);
+            if (ring + 1 < rings)
+            {
+                const uint32_t a = ring * sides + side;
+                const uint32_t b = a + sides;
+                const uint32_t d = ring * sides + (side + 1) % sides;
+                indices.insert(indices.end(), {a, b, d, b, d + sides, d});
+            }
+        }
+    }
+
+    const auto addCap = [&](float arc, uint32_t first, float sign) {
+        const uint32_t center = static_cast<uint32_t>(vertices.size());
+        vertices.push_back({{std::sin(arc), 0.68f - std::cos(arc), 0.f},
+                            {sign * std::cos(arc), sign * std::sin(arc), 0.f}});
+        for (uint32_t side = 0; side < sides; ++side)
+        {
+            const uint32_t a = first + side, b = first + (side + 1) % sides;
+            if (sign < 0.f) indices.insert(indices.end(), {center, a, b});
+            else indices.insert(indices.end(), {center, b, a});
+        }
+    };
+    addCap(-1.16f, 0, -1.f);
+    addCap(1.04f, (rings - 1) * sides, 1.f);
+
+    const auto vbSize = static_cast<UINT>(vertices.size() * sizeof(BoxVertex));
+    const auto ibSize = static_cast<UINT>(indices.size() * sizeof(uint32_t));
+    ComPtr<ID3D12Resource> vbUpload, ibUpload;
+    m_bananaVertexBuffer = dx12::CreateDefaultBuffer(device, list, vertices.data(), vbSize, vbUpload);
+    m_bananaIndexBuffer = dx12::CreateDefaultBuffer(device, list, indices.data(), ibSize, ibUpload);
+    uploads.push_back(vbUpload);
+    uploads.push_back(ibUpload);
+    m_bananaVbv = {m_bananaVertexBuffer->GetGPUVirtualAddress(), vbSize, sizeof(BoxVertex)};
+    m_bananaIbv = {m_bananaIndexBuffer->GetGPUVirtualAddress(), ibSize, DXGI_FORMAT_R32_UINT};
 }
 
 bool TerrainScene::BuildGrid(ID3D12Device* device, ID3D12GraphicsCommandList* list,
@@ -427,6 +501,7 @@ void TerrainScene::DrawShadowMap(ID3D12GraphicsCommandList* cmdList)
         cmdList->DrawIndexedInstanced(surfaceIndices,1,0,0,0);
     }
     DrawTower(cmdList,true);
+    DrawBanana(cmdList, true);
     dx12::TransitionResource(cmdList,m_shadowMap.Get(),m_shadowState,D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
 }
 
@@ -435,13 +510,29 @@ void TerrainScene::DrawTower(ID3D12GraphicsCommandList* cmdList, bool shadowPass
     cmdList->SetPipelineState(shadowPass ? m_boxShadowPipeline.Get() : m_boxPipeline.Get());
     cmdList->IASetVertexBuffers(0,1,&m_boxVbv); cmdList->IASetIndexBuffer(&m_boxIbv);
     auto drawBox=[&](float centerY) {
-        // For box draws gTile = position and width; gTileFlags = height, depth, unused, shadows.
+        // For object draws gTile = position and width; gTileFlags = height, depth, yaw, shadows.
         const float constants[8]={TowerX,centerY,TowerZ,CubeSize,CubeSize,CubeSize,0.f,m_shadowsEnabled?1.f:0.f};
         cmdList->SetGraphicsRoot32BitConstants(1,8,constants,0);
         cmdList->DrawIndexedInstanced(36,1,0,0,0);
     };
     for (uint32_t i=0; i<TowerCubeCount; ++i)
         drawBox(m_towerBase+(static_cast<float>(i)+.5f)*CubeSize);
+}
+
+void TerrainScene::DrawBanana(ID3D12GraphicsCommandList* cmdList, bool shadowPass)
+{
+    if (m_atmosphereMode) return;
+    constexpr float size = 15.f;
+    const float constants[8] = {
+        19.f + 13.f * std::sin(m_bananaPhase), 87.f + 4.f * std::sin(2.f * m_bananaPhase),
+        -133.f + 7.f * std::cos(m_bananaPhase), size, size, size,
+        -.22f + .46f * std::sin(m_bananaPhase), m_shadowsEnabled ? 1.f : 0.f
+    };
+    cmdList->SetPipelineState(shadowPass ? m_boxShadowPipeline.Get() : m_bananaPipeline.Get());
+    cmdList->IASetVertexBuffers(0, 1, &m_bananaVbv);
+    cmdList->IASetIndexBuffer(&m_bananaIbv);
+    cmdList->SetGraphicsRoot32BitConstants(1, 8, constants, 0);
+    cmdList->DrawIndexedInstanced(m_bananaIbv.SizeInBytes / sizeof(uint32_t), 1, 0, 0, 0);
 }
 
 void TerrainScene::SelectTiles(const XMFLOAT4X4& viewProj, const XMFLOAT3& eye, bool cull)
@@ -472,8 +563,12 @@ void TerrainScene::SelectNode(float x,float z,float size,uint32_t level,const Fr
 
 void TerrainScene::RecordCommands(ID3D12GraphicsCommandList* cmdList,const XMFLOAT4X4& view,
                                   const XMFLOAT4X4& proj,const XMFLOAT3& eye,
-                                  D3D12_CPU_DESCRIPTOR_HANDLE outputRtv,D3D12_VIEWPORT viewport,D3D12_RECT scissor)
+                                  D3D12_CPU_DESCRIPTOR_HANDLE outputRtv,D3D12_VIEWPORT viewport,D3D12_RECT scissor,
+                                  float dt)
 {
+    if (!m_atmosphereMode)
+        m_bananaPhase = std::fmod(m_bananaPhase + std::max(dt, 0.f) * 0.65f, XM_2PI);
+
     const XMMATRIX projection = XMLoadFloat4x4(&proj);
     XMMATRIX viewRotation = XMLoadFloat4x4(&view);
     const XMMATRIX vp = viewRotation * projection;
@@ -535,4 +630,5 @@ void TerrainScene::RecordCommands(ID3D12GraphicsCommandList* cmdList,const XMFLO
         cmdList->DrawIndexedInstanced(m_indexCount,1,0,0,0);
     }
     DrawTower(cmdList,false);
+    DrawBanana(cmdList, false);
 }

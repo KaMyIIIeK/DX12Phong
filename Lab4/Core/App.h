@@ -51,6 +51,7 @@ private:
     float m_pitch = 0.f;
     float m_moveSpeed = 5.f;
     bool m_mouseLook = false;
+    unsigned m_caveEntrance = 0;
 
     bool m_prev1 = false, m_prev2 = false, m_prev3 = false, m_prev4 = false;
     bool m_extraKeys[28]{};

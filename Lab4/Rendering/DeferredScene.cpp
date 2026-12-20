@@ -462,7 +462,8 @@ bool DeferredScene::BuildSceneGeometry(ID3D12Device* device, ID3D12GraphicsComma
 {
     auto storage = m_options.UseDirectStorage ? std::make_unique<DirectStorageReader>() : nullptr;
     MeshData model;
-    if (!LoadObj(m_options.MeshPath, model, m_options.EnableNormalMapping, storage.get()))
+    if (!LoadObj(m_options.MeshPath, model, m_options.EnableNormalMapping, storage.get(),
+                 m_options.EnableDisplacement))
         throw std::runtime_error("Failed to load OBJ: " + m_options.MeshPath);
 
     auto applyTextureOverride = [&](const std::string& requested, std::vector<std::string>& paths, int kind)
@@ -720,7 +721,7 @@ void DeferredScene::RotateMeshModel()
 MeshletPipeline::Bounds DeferredScene::SelectedMeshletWorldBounds() const
 {
     auto bounds = m_meshlets->Selected();
-    const auto world = XMMatrixRotationY(m_meshYaw) * BuildSceneWorldMatrix(m_options);
+    const auto world = BuildSceneWorldMatrix(m_options) * XMMatrixRotationY(m_meshYaw);
     XMStoreFloat3(&bounds.Center, XMVector3TransformCoord(XMLoadFloat3(&bounds.Center), world));
     bounds.Radius *= m_options.SceneScale;
     return bounds;
@@ -734,7 +735,7 @@ void DeferredScene::UpdatePassConstants(uint32_t width, uint32_t height)
     XMMATRIX vp = view * XMLoadFloat4x4(&m_proj);
     XMMATRIX ivp = XMMatrixInverse(nullptr, vp);
     XMMATRIX world = BuildSceneWorldMatrix(m_options);
-    if (m_meshlets) world = XMMatrixRotationY(m_meshYaw) * world;
+    if (m_meshlets) world *= XMMatrixRotationY(m_meshYaw);
 
     XMFLOAT4 lightDirection{0.4f, -1.f, 0.3f, 0.f};
     for (const SceneLight& light : m_options.Lights)

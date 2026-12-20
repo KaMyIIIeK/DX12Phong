@@ -1,5 +1,7 @@
 #pragma once
 #include <DirectXMath.h>
+#include <array>
+#include "AssetPath.h"
 #include "DeferredScene.h"
 
 namespace scene_profiles
@@ -109,6 +111,38 @@ namespace scene_profiles
         return o;
     }
 
+    inline constexpr char TwinsMesh[] = "Models/Lab5/TheTwins/the_twins__atomic_heart.obj";
+
+    inline bool Lab5HasTwins()
+    {
+        std::error_code error;
+        return std::filesystem::is_regular_file(asset::Utf8Path(asset::Resolve(TwinsMesh)), error);
+    }
+
+    inline DeferredScene::SceneOptions Lab5TheTwins()
+    {
+        DeferredScene::SceneOptions o{};
+        o.MeshPath = TwinsMesh;
+        o.AutoFitSize = 6.f;
+        o.EnableMeshPipeline = true;
+        o.EnableNormalMapping = true;
+        o.AmbientColor = {0.24f, 0.24f, 0.26f};
+        o.ClearColor = {0.025f, 0.029f, 0.040f};
+        o.SkyTopColor = {0.085f, 0.10f, 0.145f};
+        o.Lights = {
+            Directional({-0.36f, -0.55f, -0.75f}, {1.0f, 0.91f, 0.78f}, 1.65f),
+            Directional({0.65f, -0.25f, -0.55f}, {0.74f, 0.84f, 1.0f}, 0.65f),
+            Directional({-0.2f, -0.60f, 0.75f}, {1.0f, 0.89f, 0.72f}, 0.95f)
+        };
+        return o;
+    }
+
+    inline constexpr std::array<CameraPreset, 3> CaveEntrances{{
+        {{22.f, 13.f, 36.f}, -DirectX::XM_PIDIV2, -0.025f, 6.f, 0.15f, 300.f},
+        {{-48.f, 13.7f, -59.f}, 0.f, -0.09f, 6.f, 0.15f, 300.f},
+        {{62.f, 11.6f, -9.f}, -DirectX::XM_PIDIV2, -0.075f, 6.f, 0.15f, 300.f},
+    }};
+
     inline CameraPreset CameraForLab(int lab)
     {
         switch (lab)
@@ -124,8 +158,11 @@ namespace scene_profiles
         case 8: return CameraForLab(4);
         case 9: return {{0.f, 105.f, -205.f}, 0.f, 0.03f, 55.f, 0.20f, 1400.f};
         case 10: return {{0.f, 6.2f, -9.0f}, 0.f, -0.46f, 4.f, 0.05f, 100.f};
-        case 11: return {{-7.3f, 1.65f, -0.15f}, DirectX::XM_PIDIV2, 0.015f, 7.f, 0.05f, 100.f};
-        case 12: return {{-7.f, 42.f, -66.f}, 0.10f, -0.29f, 15.f, 0.15f, 300.f};
+        case 11:
+            if (Lab5HasTwins())
+                return {{1.55f, 0.12f, 9.0f}, -2.971f, -0.013f, 3.f, 0.05f, 100.f};
+            return {{-7.3f, 1.65f, -0.15f}, DirectX::XM_PIDIV2, 0.015f, 7.f, 0.05f, 100.f};
+        case 12: return CaveEntrances.front();
         default: return {};
         }
     }

@@ -282,7 +282,8 @@ void App::UpdateCamera(float dt)
 
 void App::ApplyCameraPreset(int lab)
 {
-    const auto p = scene_profiles::CameraForLab(lab);
+    const auto p = lab == RenderingSystem::MarchingCubes ? scene_profiles::CaveEntrances[m_caveEntrance]
+                                                        : scene_profiles::CameraForLab(lab);
     m_camPos = p.Position;
     m_yaw = p.Yaw;
     m_pitch = p.Pitch;
@@ -317,6 +318,7 @@ bool App::SwitchLab(int lab)
         ShowUtf8Error("Ошибка загрузки лабораторной", error);
         return false;
     }
+    if (lab == RenderingSystem::MarchingCubes) m_caveEntrance = 0;
     ApplyCameraPreset(lab);
     if (lab == RenderingSystem::MeshDemoScene && m_renderer->MeshDemo()->Meshlets().Single())
         FocusSelectedMeshlet();
@@ -395,7 +397,9 @@ void App::UpdateWindowTitle()
     }
     if (m_renderer->GetSceneMode() == RenderingSystem::MarchingCubes)
     {
-        m_window->SetTitle(m_renderer->MarchingCubesStatus().c_str());
+        const auto title = m_renderer->MarchingCubesStatus() + L" | V: вход " +
+            std::to_wstring(m_caveEntrance + 1) + L"/" + std::to_wstring(scene_profiles::CaveEntrances.size());
+        m_window->SetTitle(title.c_str());
         return;
     }
     m_window->SetTitle(title);
@@ -418,6 +422,16 @@ LRESULT App::HandleWindowMessage(HWND hwnd, UINT msg, WPARAM wparam, LPARAM lpar
         if (wparam == '6' && m_renderer)
         {
             if ((lparam & previousKeyStateBit) == 0) SwitchLab(RenderingSystem::MarchingCubes);
+            return 0;
+        }
+        if (wparam == 'V' && m_renderer && m_renderer->GetSceneMode() == RenderingSystem::MarchingCubes)
+        {
+            if ((lparam & previousKeyStateBit) == 0)
+            {
+                m_caveEntrance = (m_caveEntrance + 1) % static_cast<unsigned>(scene_profiles::CaveEntrances.size());
+                ApplyCameraPreset(RenderingSystem::MarchingCubes);
+                UpdateWindowTitle();
+            }
             return 0;
         }
         if (wparam == VK_F7 && m_renderer && m_renderer->GetSceneMode() == RenderingSystem::MeshDemoScene)

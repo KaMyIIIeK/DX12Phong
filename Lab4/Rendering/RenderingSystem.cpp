@@ -13,6 +13,7 @@
 #include "AssetPath.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <stdexcept>
 
@@ -201,7 +202,7 @@ void RenderingSystem::Draw(float dt)
     else if (m_sceneMode == Terrain || m_sceneMode == Atmosphere)
     {
         m_terrain->SetAtmosphereMode(m_sceneMode == Atmosphere);
-        m_terrain->RecordCommands(m_cmdList.Get(), m_view, renderProj, m_eye, rtv, m_viewport, m_scissor);
+        m_terrain->RecordCommands(m_cmdList.Get(), m_view, renderProj, m_eye, rtv, m_viewport, m_scissor, dt);
     }
     else if (m_sceneMode == Lab6)
     {
@@ -374,25 +375,26 @@ bool RenderingSystem::LoadMeshDemo(bool useDirectStorage, std::string* error)
 {
     try
     {
-        auto options = scene_profiles::Lab2Sponza();
+        auto options = scene_profiles::Lab5HasTwins() ? scene_profiles::Lab5TheTwins() : scene_profiles::Lab2Sponza();
         options.EnableMeshPipeline = true;
         options.UseDirectStorage = useDirectStorage;
         std::unique_ptr<DeferredScene> scene;
+        const auto start = std::chrono::steady_clock::now();
         if (!InitDeferred(m_device.Get(), m_cmdQueue.Get(), SceneColorFormat, m_width, m_height, scene, options))
         {
-            if (error) *error = "Не удалось загрузить Sponza для ЛР №5.";
+            if (error) *error = "Не удалось загрузить сцену для ЛР №5.";
             return false;
         }
-        std::wstring status = L"обычная загрузка";
+        const double elapsedMs =
+            std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+        wchar_t status[120]{};
         if (useDirectStorage)
-        {
-            wchar_t text[100]{};
-            swprintf_s(text, L"DirectStorage, %u файлов, %.1f МиБ",
-                scene->StorageFileCount(), scene->StorageByteCount() / (1024.0 * 1024.0));
-            status = text;
-        }
+            swprintf_s(status, L"DirectStorage, %u файлов, %.1f МиБ | загрузка %.0f мс",
+                scene->StorageFileCount(), scene->StorageByteCount() / (1024.0 * 1024.0), elapsedMs);
+        else
+            swprintf_s(status, L"обычная загрузка | загрузка %.0f мс", elapsedMs);
         m_meshDemo = std::move(scene);
-        m_meshStorageStatus = std::move(status);
+        m_meshStorageStatus = status;
         return true;
     }
     catch (const std::exception& ex)

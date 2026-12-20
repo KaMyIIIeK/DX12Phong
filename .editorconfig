@@ -1,0 +1,5 @@
+root = true
+
+[*.{c,cc,cpp,h,hpp,hlsl,hlsli,vcxproj,filters,sln,props,targets}]
+charset = utf-8
+end_of_line = crlf

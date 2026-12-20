@@ -44,4 +44,4 @@ struct MeshData
 
 class DirectStorageReader;
 bool LoadObj(const std::string& path, MeshData& out, bool computeTangents = true,
-             DirectStorageReader* storage = nullptr);
+             DirectStorageReader* storage = nullptr, bool markDisplacementSeams = true);

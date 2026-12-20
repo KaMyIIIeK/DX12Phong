@@ -34,6 +34,8 @@ Surface ShadowVS(float3 position : POSITION, uint face : FACE)
     return output;
 }
 
+// Visual Studio's HLSL editor cannot parse the DXR inline ray query types.
+#ifndef __INTELLISENSE__
 RaytracingAccelerationStructure scene : register(t0);
 
 float BlockerDistance(float3 position, float3 normal, float3 lightSample, bool closest)
@@ -52,6 +54,12 @@ float BlockerDistance(float3 position, float3 normal, float3 lightSample, bool c
     while (query.Proceed()) { }
     return query.CommittedStatus() == COMMITTED_TRIANGLE_HIT ? query.CommittedRayT() : 0;
 }
+#else
+float BlockerDistance(float3 position, float3 normal, float3 lightSample, bool closest)
+{
+    return 0.0f;
+}
+#endif
 
 float PixelRotation(uint2 pixel)
 {

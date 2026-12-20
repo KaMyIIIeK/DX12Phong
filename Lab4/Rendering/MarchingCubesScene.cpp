@@ -14,7 +14,7 @@ using Microsoft::WRL::ComPtr;
 
 namespace
 {
-    struct Vertex { XMFLOAT3 Position, Normal; };
+    struct Vertex { XMFLOAT3 Position, Normal; float Underground; };
     struct Offset { int x, y, z; };
     constexpr Offset Corners[] = {{0,0,0}, {1,0,0}, {1,1,0}, {0,1,0},
                                   {0,0,1}, {1,0,1}, {1,1,1}, {0,1,1}};
@@ -49,7 +49,7 @@ namespace
         return Mix(nearSlice, farSlice, w);
     }
 
-    float Density(float x, float y, float z)
+    float TerrainDensity(float x, float y, float z)
     {
         // Positive values are air. World coordinates give adjacent chunks identical boundary samples.
         const float broad = Noise(x * .033f + 2.8f, 4.f, z * .033f - 6.f);
@@ -58,6 +58,121 @@ namespace
         const float relief = 5.f * Noise(x * .125f, y * .155f + 9.f, z * .125f) +
                              1.6f * Noise(x * .265f + 4.f, y * .24f, z * .265f - 8.f);
         return y - hills + relief;
+    }
+
+    struct CaveVolume
+    {
+        XMFLOAT3 Start, End;
+        float Radius;
+    };
+
+    constexpr CaveVolume Chamber(XMFLOAT3 center, float radius) { return {center, center, radius}; }
+    constexpr float CaveVerticalScale = 1.35f;
+    constexpr float CaveBlendWidth = 2.5f;
+
+    struct Cave
+    {
+        const CaveVolume* Begin;
+        const CaveVolume* End;
+        XMFLOAT3 Min, Max;
+    };
+
+    template<size_t Count>
+    constexpr Cave MakeCave(const CaveVolume (&volumes)[Count])
+    {
+        Cave cave{volumes, volumes + Count, volumes[0].Start, volumes[0].Start};
+        for (const auto& volume : volumes)
+        {
+            // Pad the bounds for blending and the maximum rock noise amplitude.
+            const float padding = volume.Radius + CaveBlendWidth + 1.6f;
+            const float verticalPadding = padding / CaveVerticalScale;
+            cave.Min.x = std::min(cave.Min.x, std::min(volume.Start.x, volume.End.x) - padding);
+            cave.Min.y = std::min(cave.Min.y, std::min(volume.Start.y, volume.End.y) - verticalPadding);
+            cave.Min.z = std::min(cave.Min.z, std::min(volume.Start.z, volume.End.z) - padding);
+            cave.Max.x = std::max(cave.Max.x, std::max(volume.Start.x, volume.End.x) + padding);
+            cave.Max.y = std::max(cave.Max.y, std::max(volume.Start.y, volume.End.y) + verticalPadding);
+            cave.Max.z = std::max(cave.Max.z, std::max(volume.Start.z, volume.End.z) + padding);
+        }
+        return cave;
+    }
+
+    constexpr XMFLOAT3 NorthHall{-1.f, 11.f, 40.f}, NorthLowerHall{-2.f, 7.5f, 26.f};
+    constexpr CaveVolume NorthCave[] = {
+        {{21.f, 12.5f, 36.f}, {8.f, 12.5f, 36.f}, 4.1f},
+        {{8.f, 12.5f, 36.f}, NorthHall, 3.9f},
+        {NorthHall, {-10.f, 11.5f, 39.f}, 4.f},
+        {{-10.f, 11.5f, 39.f}, {-16.f, 14.f, 40.f}, 3.8f},
+        {{-16.f, 14.f, 40.f}, {-25.f, 20.f, 42.f}, 4.1f},
+        {NorthHall, {-2.f, 9.f, 32.f}, 3.5f},
+        {{-2.f, 9.f, 32.f}, NorthLowerHall, 3.3f},
+        Chamber(NorthHall, 7.15f), Chamber(NorthLowerHall, 5.6f),
+    };
+    constexpr XMFLOAT3 WestFork{-46.f, 10.5f, -42.f};
+    constexpr XMFLOAT3 WestLeftHall{-53.f, 9.f, -35.f}, WestRightHall{-40.f, 9.f, -34.f};
+    constexpr CaveVolume WestCave[] = {
+        {{-48.f, 13.f, -56.f}, {-48.f, 12.f, -49.f}, 4.25f},
+        {{-48.f, 12.f, -49.f}, WestFork, 3.75f},
+        {WestFork, {-50.f, 9.5f, -38.f}, 3.4f},
+        {{-50.f, 9.5f, -38.f}, WestLeftHall, 3.45f},
+        {WestFork, {-42.f, 9.f, -39.f}, 3.3f},
+        {{-42.f, 9.f, -39.f}, WestRightHall, 3.65f},
+        Chamber(WestFork, 5.9f), Chamber(WestLeftHall, 5.9f), Chamber(WestRightHall, 6.4f),
+    };
+    constexpr XMFLOAT3 EastHall{42.f, 8.5f, -16.f}, EastAlcove{44.f, 7.f, -23.5f};
+    constexpr CaveVolume EastCave[] = {
+        {{59.f, 10.5f, -9.f}, {52.f, 10.f, -9.f}, 4.1f},
+        {{52.f, 10.f, -9.f}, {47.f, 9.f, -11.5f}, 3.6f},
+        {{47.f, 9.f, -11.5f}, EastHall, 3.55f},
+        {EastHall, {37.f, 9.5f, -17.5f}, 3.45f},
+        {{37.f, 9.5f, -17.5f}, {32.f, 12.f, -18.f}, 3.75f},
+        {EastHall, EastAlcove, 3.05f},
+        Chamber(EastHall, 6.3f), Chamber(EastAlcove, 4.5f),
+    };
+    constexpr Cave Caves[] = {MakeCave(NorthCave), MakeCave(WestCave), MakeCave(EastCave)};
+
+    float CaveDensity(float x, float y, float z)
+    {
+        constexpr float outside = -32.f;
+        const XMVECTOR p = XMVectorSet(x, y * CaveVerticalScale, z, 0.f);
+        const auto scaled = [](const XMFLOAT3& point) {
+            return XMVectorSet(point.x, point.y * CaveVerticalScale, point.z, 0.f);
+        };
+        float interior = outside;
+        for (const auto& cave : Caves)
+        {
+            if (x < cave.Min.x || x > cave.Max.x || y < cave.Min.y || y > cave.Max.y ||
+                z < cave.Min.z || z > cave.Max.z)
+                continue;
+
+            float field = outside;
+            for (const auto* volume = cave.Begin; volume != cave.End; ++volume)
+            {
+                const XMVECTOR start = scaled(volume->Start);
+                const XMVECTOR axis = XMVectorSubtract(scaled(volume->End), start);
+                const XMVECTOR offset = XMVectorSubtract(p, start);
+                const float lengthSquared = XMVectorGetX(XMVector3LengthSq(axis));
+                const float t = lengthSquared > 0.f
+                    ? std::clamp(XMVectorGetX(XMVector3Dot(offset, axis)) / lengthSquared, 0.f, 1.f)
+                    : 0.f;
+                const XMVECTOR radial = XMVectorSubtract(offset, XMVectorScale(axis, t));
+                const float density = volume->Radius - XMVectorGetX(XMVector3Length(radial));
+                // Smooth the join between passages and chambers.
+                const float overlap = std::max(CaveBlendWidth - std::abs(field - density), 0.f);
+                field = std::max(field, density) + overlap * overlap / (4.f * CaveBlendWidth);
+            }
+            interior = std::max(interior, field);
+        }
+        if (interior == outside) return outside;
+
+        const float rockNoise = 1.25f * Noise(x * .22f - 15.f, y * .21f + 2.f, z * .22f)
+                              + .35f * Noise(x * .47f, y * .43f, z * .47f + 17.f);
+        return interior + rockNoise;
+    }
+
+    float Density(float x, float y, float z)
+    {
+        // Union of outdoor air and cave air. Marching Cubes extracts the boundary of the remaining rock.
+        return std::max(TerrainDensity(x, y, z), CaveDensity(x, y, z));
     }
 
     XMFLOAT3 Gradient(const XMFLOAT3& p)
@@ -116,6 +231,10 @@ namespace
                             const float t = values[a] / (values[a] - values[b]);
                             vertex.Position = {Mix(p0.x, p1.x, t), Mix(p0.y, p1.y, t), Mix(p0.z, p1.z, t)};
                             vertex.Normal = Gradient(vertex.Position);
+                            const auto& v = vertex.Position;
+                            const float rockDepth = -TerrainDensity(v.x, v.y, v.z);
+                            vertex.Underground = CaveDensity(v.x, v.y, v.z) > -1.f
+                                ? Smooth(std::clamp((rockDepth - .65f) / 5.f, 0.f, 1.f)) : 0.f;
                             ready[edgeId] = true;
                         }
                         return vertex;
@@ -221,6 +340,7 @@ void MarchingCubesScene::BuildPipeline(ID3D12Device* device, DXGI_FORMAT format)
     const D3D12_INPUT_ELEMENT_DESC layout[] = {
         {"POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
         {"NORMAL", 0, DXGI_FORMAT_R32G32B32_FLOAT, 0, 12, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"TEXCOORD", 0, DXGI_FORMAT_R32_FLOAT, 0, 24, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
     };
     const auto vs = advanced::LoadShader(L"MarchingCubesVS.cso");
     const auto ps = advanced::LoadShader(L"MarchingCubesPS.cso");

@@ -10,7 +10,9 @@
 
 Для дополнительного режима DLSS распакуйте официальный NVIDIA DLSS SDK в `External/NVIDIA-DLSS/` или задайте путь свойством сборки `DlssSdkDir`. Сборка подключит NGX и скопирует `nvngx_dlss.dll` рядом с приложением. Для показа DLSS приложение должно работать на совместимой NVIDIA GeForce RTX. Без SDK собираются обычные режимы, а заголовок ЛР №2 показывает причину недоступности DLSS. [NVIDIA DLSS SDK](https://github.com/NVIDIA/DLSS/tree/9981c6350dc58c0ce21f024fd65e31e851c31689)
 
-Для допа DirectStorage распакуйте пакет `Microsoft.Direct3D.DirectStorage` версии 1.3.0 в `External/DirectStorage/` или задайте путь свойством `DirectStorageSdkDir`. Сборка скопирует две DLL рядом с приложением. В ЛР №5 клавиша `F7` повторно загружает Sponza и переключает способ чтения. DirectStorage читает OBJ, MTL и файлы текстур в оперативную память. После завершения чтения и проверки статуса существующие загрузчики разбирают данные и отправляют вершины, индексы и текстуры в видеопамять. В заголовке видно число файлов и объём успешного чтения. Если DirectStorage недоступен, текущая сцена остаётся открытой. [Пакет Microsoft](https://www.nuget.org/packages/Microsoft.Direct3D.DirectStorage/1.3.0)
+Для допа DirectStorage распакуйте пакет `Microsoft.Direct3D.DirectStorage` версии 1.3.0 в `External/DirectStorage/` или задайте путь свойством `DirectStorageSdkDir`. Сборка скопирует две DLL рядом с приложением. В ЛР №5 клавиша `F7` перезагружает текущую сцену и переключает способ чтения. Оба режима используют один бинарный кэш подготовленной геометрии. DirectStorage читает этот кэш и текстуры в оперативную память. При отсутствии актуального кэша загрузчик разбирает исходные OBJ и MTL и сохраняет кэш рядом с моделью. После чтения приложение отправляет вершины, индексы и текстуры в видеопамять. Заголовок показывает время всей загрузки, а в режиме DirectStorage ещё и число и объём прочитанных файлов. Если DirectStorage недоступен, текущая сцена остаётся открытой. [Пакет Microsoft](https://www.nuget.org/packages/Microsoft.Direct3D.DirectStorage/1.3.0)
+
+ЛР №5 открывает Sponza из репозитория. Чтобы использовать The Twins, поместите `the_twins__atomic_heart.obj`, MTL и текстуры в `Lab4/Models/Lab5/TheTwins/`.
 
 ## Управление
 
@@ -23,7 +25,7 @@
 | ЛР №3 · Атмосфера | `3`, `0` | `←/→` — азимут Солнца, `↑/↓` — высота Солнца, `C` — чистый/грязный воздух, `V` — воздушная перспектива, `J/K` — Рэлея, `U/I` — Ми |
 | ЛР №4 · Мягкие RT-тени | `4`, `F4` | `H` — тени, `V` — вид, `J/K` — радиус света, `F` — фильтр, `X` — перенос куба |
 | ЛР №5 · Mesh Pipeline | `5`, `F5` | `Z` — Mesh/VS, `V` — цвета блоков, `B` — один блок, `J/K` — соседний блок, `R` — поворот, `F7` — повторная загрузка через DirectStorage / обычным способом |
-| Доп · Marching Cubes | `6` | Горный рельеф, сгенерированный из поля плотности. Поворот и движение камеры работают как в остальных сценах. |
+| Доп · Marching Cubes | `6` | Горный рельеф с тремя пещерами. `V` — следующий вход. |
 
 ## Основные файлы
 
@@ -33,7 +35,7 @@
 - `Lab4/Rendering/DeferredScene.cpp`, `GBuffer.cpp` и `Lab4/Shaders/DeferredScene.hlsl` — deferred rendering и векторы движения.
 - `Lab4/Core/App.cpp` — управление и подписи в заголовке окна.
 - `Lab4/Rendering/RayShadowScene.cpp` и `Lab4/Shaders/RayShadow.hlsl` — DXR, видимость и мягкие тени.
-- `Lab4/Rendering/MeshletPipeline.cpp` и `Lab4/Shaders/MeshletPipeline.hlsl` — разбиение Sponza и её отрисовка через `DispatchMesh`.
+- `Lab4/Rendering/MeshletPipeline.cpp` и `Lab4/Shaders/MeshletPipeline.hlsl` — разбиение модели на мешлеты и отрисовка через `DispatchMesh`.
 - `Lab4/Rendering/MarchingCubesScene.cpp` и `Lab4/Shaders/MarchingCubes.hlsl` — объёмное поле плотности из координатного шума, извлечение изоповерхности и текстурирование по трём проекциям. Демонстрация строит сетку из 3×3 чанков. Поле можно вычислить и за пределами этого участка.
 - `Lab4/Assets/DirectStorageReader.cpp` — очередь чтения, сигнал завершения и проверка результата.
 - `Terrain_Lab/` — отдельная копия лабораторной Terrain.
